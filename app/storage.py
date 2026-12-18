@@ -37,7 +37,7 @@ def delete_tv(i):
   c.execute('DELETE FROM tvs WHERE id=?',(i,))
 def default_tv():
  with conn() as c:
-  r=c.execute('SELECT id FROM tvs WHERE enabled=1 ORDER BY is_default DESC,name LIMIT 1').fetchone();return r['id'] if r else None
+  r=c.execute('SELECT id FROM tvs WHERE enabled=1 ORDER BY is_default DESC,name LIMIT 1').fetchone();return r['id'] if r else ('pqms' if any(t['id']=='pqms' for t in list_tvs(True)) else None)
 def all_settings():
  with conn() as c:raw={r['key']:r['value'] for r in c.execute('SELECT key,value FROM settings_store')}
  out={}
