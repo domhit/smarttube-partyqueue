@@ -150,3 +150,14 @@ $('#saveSettings').onclick=async()=>{let values={};document.querySelectorAll('[d
 
 initTabs();
 let ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`);ws.onmessage=e=>draw(JSON.parse(e.data));ws.onopen=()=>ws.send('hi');
+
+// MediaServer configuration and read-only telemetry. Token is never returned by API.
+(async function(){
+ const url=document.getElementById('pqmsUrl'),token=document.getElementById('pqmsToken'),save=document.getElementById('pqmsSave'),info=document.getElementById('pqmsInfo'),telemetry=document.getElementById('pqmsTelemetry');
+ if(!url)return;
+ const password=()=>document.getElementById('pw').value||sessionStorage.pw||'';
+ async function request(method,body){const r=await fetch('/api/admin/mediaserver',{method,headers:{'Content-Type':'application/json','x-admin-password':password()},body:body?JSON.stringify(body):undefined});if(!r.ok)throw Error('HTTP '+r.status);return r.json()}
+ try{const cfg=await request('GET');url.value=cfg.url||'';info.textContent=cfg.token_set?'API-Schlüssel gespeichert':''}catch(e){info.textContent='Konfiguration: '+e.message}
+ save.addEventListener('click',async()=>{try{const cfg=await request('PUT',{url:url.value,token:token.value||null});token.value='';info.textContent='Gespeichert. Stream: '+cfg.stream_url}catch(e){info.textContent='Speichern fehlgeschlagen: '+e.message}});
+ async function refresh(){try{const r=await fetch('/api/state');if(!r.ok)return;const state=await r.json(),m=state.mediaserver;if(!m){telemetry.textContent='MediaServer nicht verbunden';return}const pos=Number(m.play_position_seconds||0),dur=Number(m.play_duration_seconds||0),items=Object.values(m.items||{});telemetry.textContent='Wiedergabe: '+Math.floor(pos/60)+':'+String(Math.floor(pos%60)).padStart(2,'0')+' / '+Math.floor(dur/60)+':'+String(Math.floor(dur%60)).padStart(2,'0')+' | Vorbereitet: '+items.filter(x=>['READY_PARTIAL','READY_FULL'].includes(x.state)).length+' | '+items.map(x=>x.state).filter(Boolean).slice(0,8).join(', ')}catch(e){}}setInterval(refresh,3000);refresh();
+})();

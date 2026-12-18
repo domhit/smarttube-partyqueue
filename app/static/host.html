@@ -9,7 +9,7 @@
 </head>
 <body>
 <main class="wrap">
-<h1>🎛️ PartyQueue V4.6.0</h1>
+<h1>🎛️ PartyQueue V4.7.0</h1>
 <section class="card"><div class="row"><input class="grow" id="pw" placeholder="Admin-Passwort" type="password"/><button id="login">Anmelden</button></div></section>
 <div class="hidden" id="panel">
 <div class="banner" id="lock"></div><nav aria-label="Host-Bereiche" class="host-tabs" role="tablist"><button aria-selected="true" class="host-tab active" data-tab="party" role="tab" type="button">Party</button><button aria-selected="false" class="host-tab" data-tab="playlist" role="tab" type="button">Playlist</button><button aria-selected="false" class="host-tab" data-tab="archive" role="tab" type="button">Archiv</button><button aria-selected="false" class="host-tab" data-tab="tvs" role="tab" type="button">TVs</button><button aria-selected="false" class="host-tab" data-tab="settings" role="tab" type="button">Einstellungen</button><button aria-selected="false" class="host-tab" data-tab="debug" role="tab" type="button">Debug</button></nav><div class="tab-page active" data-tab-page="party" role="tabpanel"><section class="card">
@@ -60,7 +60,7 @@
 <label>API-Passwort<input id="tvEditPassword" type="password" required/></label>
 <label><span>Optionen</span><span class="checks"><span><input id="tvEditEnabled" type="checkbox"/> Aktiv</span><span><input id="tvEditDefault" type="checkbox"/> Standardgerät</span></span></label>
 </div><div class="actions modal-actions"><button class="secondary" id="tvEditorCancel" type="button">Abbrechen</button><button type="submit">Speichern</button></div></form></div></div>
-<div id="toast"></div>
+<section class="card"><h3>MediaServer (HLS)</h3><div class="settings-grid"><label>Server-URL<input id="pqmsUrl" placeholder="http://192.168.0.158:8090"></label><label>API-Schlüssel (leer lassen = unverändert)<input id="pqmsToken" type="password" autocomplete="new-password"></label></div><div class="actions"><button id="pqmsSave" type="button">MediaServer speichern</button><span id="pqmsInfo" class="muted"></span></div><div id="pqmsTelemetry" class="muted"></div></section><div id="toast"></div>
 <script src="/static/host.js"></script>
 </body>
 </html>

@@ -1,3 +1,6 @@
+### 4.7.0 (develop)
+- MediaServer runtime configuration, readiness scheduling, 20-title prefetch and progress telemetry.
+
 ## 4.6.0 (develop)
 - Virtual `pqms` playback target for MediaServer parties, separate from SmartTube devices.
 - MediaServer-controlled completion, host-authoritative skip, and early preparation of two queue candidates.
