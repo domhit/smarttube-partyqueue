@@ -1,3 +1,9 @@
+## 4.6.0 (develop)
+- Virtual `pqms` playback target for MediaServer parties, separate from SmartTube devices.
+- MediaServer-controlled completion, host-authoritative skip, and early preparation of two queue candidates.
+- Existing SmartTube operation remains selectable.
+- Known limitations: restart recovery and repeated video IDs require further testing.
+
 ### Changelog
 
 Alle wesentlichen Änderungen an SmartTube PartyQueue werden hier dokumentiert. Das Format orientiert sich an Keep a Changelog und Semantic Versioning.
