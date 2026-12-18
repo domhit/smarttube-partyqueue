@@ -254,15 +254,27 @@ async def prefetch_next(device_tv,queue_tv=None):
 async def prefetch_party_queue():
  p=party()
  if not p:return
- queue_tv=p['default_tv'];
+ queue_tv=p['default_tv']
  if pqms_enabled(queue_tv):
-  # Keep a broad cache window with at least five fallback titles.
   rows=ensure_queue_candidates(queue_tv,20)
   known=pqms_snapshot.get('items',{})
   for row in rows:
    if row['video_id'] in known:continue
    try:await pqms_request('/api/queue',{'url':'https://www.youtube.com/watch?v='+row['video_id']})
    except Exception as exc:debug_event('PQMS_PREFETCH_FAILED',queue_tv,video_id=row['video_id'],error=repr(exc))
+  # Sync the actual preparation order, not just the playback selection.
+  # Preserve all server-side pending IDs to satisfy the exact-set API contract.
+  try:
+   status=await pqms_request('/api/status')
+   pending=status.get('pending_order',[])
+   items=status.get('items',{})
+   # Two ready base titles are protected as an emergency reserve.
+   ready_base=sum(1 for r in rows if r['source']=='base' and items.get(r['video_id'],{}).get('state') in ('READY_FULL','READY_PARTIAL'))
+   base_rescue=[r['video_id'] for r in rows if r['source']=='base' and items.get(r['video_id'],{}).get('state') not in ('READY_FULL','READY_PARTIAL','UNAVAILABLE','FAILED','AUTH_REQUIRED')][:max(0,2-ready_base)]
+   wanted=base_rescue+[r['video_id'] for r in rows]
+   order=list(dict.fromkeys([x for x in wanted if x in pending]+pending))
+   if order!=pending:await pqms_request('/api/queue/order',{'ids':order},method='PUT')
+  except Exception as exc:debug_event('PQMS_ORDER_SYNC_FAILED',queue_tv,error=repr(exc))
   return
  targets=[d['id'] for d in pub(p)['allowed_devices']] if p.get('sync_mode') else [queue_tv]
  await asyncio.gather(*(prefetch_next(device_tv,queue_tv) for device_tv in targets),return_exceptions=True)
@@ -430,10 +442,10 @@ async def pqms_status():
 def pqms_enabled(tv):
  return bool(pqms_url() and pqms_token() and tv=='pqms')
 
-async def pqms_request(path, payload):
+async def pqms_request(path, payload=None, method="POST"):
  import httpx
  async with httpx.AsyncClient(timeout=8.0) as client:
-  r=await client.post(pqms_url()+path,json=payload,headers={'X-API-Key':pqms_token()})
+  r=await client.request(method,pqms_url()+path,json=payload,headers={'X-API-Key':pqms_token()})
   r.raise_for_status()
   return r.json()
 
@@ -530,14 +542,14 @@ async def life(app):
   pqms_task.cancel();rest_monitor_task.cancel()
   try:await rest_monitor_task
   except asyncio.CancelledError:pass
-app=FastAPI(version='4.7.3',lifespan=life);B=Path(__file__).parent;BANNERS = Path(settings.data_dir) / 'banners'
+app=FastAPI(version='4.7.4',lifespan=life);B=Path(__file__).parent;BANNERS = Path(settings.data_dir) / 'banners'
 BANNERS.mkdir(parents=True,exist_ok=True);app.mount("/banners",StaticFiles(directory=BANNERS),name="banners");app.mount('/static',StaticFiles(directory=B/'static'),name='static')
 @app.get('/')
 async def g():return FileResponse(B/'static/guest.html')
 @app.get('/host')
 async def h():return FileResponse(B/'static/host.html')
 @app.get('/api/health')
-async def health():return {'ok':True,'version':'4.7.3'}
+async def health():return {'ok':True,'version':'4.7.4'}
 
 def validate_smarttube_event(x_token,device_id):
  token=str(settings.smarttube_event_token or '')
@@ -595,7 +607,7 @@ async def process_smarttube_event(b,device_id):
 
 @app.get('/api/smarttube/event/health')
 async def smarttube_event_health(x_partyqueue_token:str=Header(default=''),x_partyqueue_device:str=Header(default='')):
- validate_smarttube_event(x_partyqueue_token,x_partyqueue_device);return {'ok':True,'protocol':1,'device_id':x_partyqueue_device,'version':'4.7.3'}
+ validate_smarttube_event(x_partyqueue_token,x_partyqueue_device);return {'ok':True,'protocol':1,'device_id':x_partyqueue_device,'version':'4.7.4'}
 @app.post('/api/smarttube/event')
 async def smarttube_event(b:SmartTubeEvent,x_partyqueue_token:str=Header(default=''),x_partyqueue_device:str=Header(default='')):
  device_id=(x_partyqueue_device or str(b.device.get('id') or '')).strip();validate_smarttube_event(x_partyqueue_token,device_id);body_device=str(b.device.get('id') or '').strip()
@@ -628,7 +640,7 @@ async def add(b:Add):
 async def vote(qid:int,b:Vote):
  with conn() as c:
   old=c.execute('SELECT 1 FROM votes WHERE queue_id=? AND guest_id=?',(qid,b.guest_id)).fetchone();c.execute('DELETE FROM votes WHERE queue_id=? AND guest_id=?',(qid,b.guest_id)) if old else c.execute('INSERT INTO votes VALUES(?,?,CURRENT_TIMESTAMP)',(qid,b.guest_id));c.execute('UPDATE queue SET votes=votes+? WHERE id=?',(-1 if old else 1,qid))
- await cast();return {'voted':not bool(old)}
+ await cast();asyncio.create_task(prefetch_party_queue());return {'voted':not bool(old)}
 @app.post('/api/queue/{qid}/hype')
 async def hype(qid:int,b:Vote):
  if not b.guest_id.strip():raise HTTPException(400,'Gast-ID fehlt')
@@ -947,7 +959,7 @@ async def queue_next(qid:int,x_admin_password:str=Header(default='')):
   if not row:raise HTTPException(404,'Queue-Eintrag nicht gefunden')
   top=c.execute("SELECT COALESCE(MAX(admin_priority),0)+1 n FROM queue WHERE party_id=? AND target_tv=? AND status='queued'",(p['id'],row['target_tv'])).fetchone()['n']
   c.execute('UPDATE queue SET admin_priority=? WHERE id=?',(top,qid))
- await cast();return {'ok':True}
+ await cast();asyncio.create_task(prefetch_party_queue());return {'ok':True}
 @app.delete('/api/admin/queue/{qid}')
 async def queue_delete(qid:int,x_admin_password:str=Header(default='')):
  au(x_admin_password);p=party()
@@ -1127,7 +1139,7 @@ async def playback_debug(limit:int=200,tv:Optional[str]=None,full:bool=False,x_a
  au(x_admin_password);limit=max(1,min(limit,500));events=list(diag)
  if tv:events=[x for x in events if x.get('tv')==tv]
  if not full:events=[x for x in events if x.get('kind') not in {'PROGRESS','QUEUE_WINDOW_READY','SYNC_FOLLOWER_PROGRESS'}]
- return {'version':'4.7.3','generated_at':datetime.now(ZoneInfo(settings.tz)).isoformat(timespec='seconds'),'devices':current_diag(),'smarttube_queues':await collect_smarttube_queues(),'events':events[-limit:]}
+ return {'version':'4.7.4','generated_at':datetime.now(ZoneInfo(settings.tz)).isoformat(timespec='seconds'),'devices':current_diag(),'smarttube_queues':await collect_smarttube_queues(),'events':events[-limit:]}
 
 @app.delete('/api/admin/playback-debug')
 async def playback_debug_clear(x_admin_password:str=Header(default='')):
