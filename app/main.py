@@ -1,3 +1,4 @@
+import os
 import asyncio,csv,html,io,json,logging,random,secrets,time
 from xml.sax.saxutils import escape as xml_escape
 from collections import deque
@@ -398,7 +399,47 @@ async def play_watchdog(tv,queue_id,x):
    debug_event('FOREGROUND_RECOVERY_FAILED',tv,queue_id=queue_id,video_id=x.get('video_id'));await cast();return
   debug_event('PLAY_CONFIRM_FAILED',tv,queue_id=queue_id,video_id=x.get('video_id'),title=x.get('title'),live_video_id=live_video);await cast()
  except asyncio.CancelledError:pass
+PQMS_URL=os.environ.get('PQMS_URL','').rstrip('/')
+PQMS_TOKEN=os.environ.get('PQMS_API_TOKEN','')
+PQMS_TARGET_TV=os.environ.get('PQMS_TARGET_TV','')
+
+def pqms_enabled(tv):
+ return bool(PQMS_URL and PQMS_TOKEN and PQMS_TARGET_TV==tv)
+
+async def pqms_request(path, payload):
+ import httpx
+ async with httpx.AsyncClient(timeout=8.0) as client:
+  r=await client.post(PQMS_URL+path,json=payload,headers={'X-API-Key':PQMS_TOKEN})
+  r.raise_for_status()
+  return r.json()
+
+async def pqms_play(x):
+ vid=x['video_id']
+ await pqms_request('/api/queue',{'url':'https://www.youtube.com/watch?v='+vid})
+ await pqms_request('/api/play',{'id':vid})
+
+async def pqms_monitor():
+ import httpx
+ while True:
+  try:
+   if PQMS_URL and PQMS_TARGET_TV:
+    async with httpx.AsyncClient(timeout=5.0) as client:
+     r=await client.get(PQMS_URL+'/api/status');r.raise_for_status();state=r.json()
+    p=party()
+    if p:
+     with conn() as c:
+      row=c.execute("SELECT video_id FROM queue WHERE party_id=? AND target_tv=? AND status='playing'",(p['id'],PQMS_TARGET_TV)).fetchone()
+     if row and state.get('items',{}).get(row['video_id'],{}).get('state') in ('PLAYED','FAILED'):
+      await done(PQMS_TARGET_TV,'played' if state['items'][row['video_id']]['state']=='PLAYED' else 'failed','pqms_monitor')
+  except Exception as exc:
+   log.warning('PQMS monitor: %s',exc)
+  await asyncio.sleep(2)
+
 async def play(x):
+ if pqms_enabled(x['target_tv']):
+  try:await pqms_play(x);debug_event('PQMS_PLAY_REQUESTED',x['target_tv'],video_id=x['video_id'])
+  except Exception as exc:debug_event('PQMS_PLAY_FAILED',x['target_tv'],error=repr(exc));raise
+  return
  tv=x['target_tv'];old=play_pending.pop(tv,None)
  if old and old.get('task') and not old['task'].done():old['task'].cancel()
  arm_start_guard(tv,'play_request')
@@ -439,10 +480,10 @@ async def metadata(v=None,u=None):
 @asynccontextmanager
 async def life(app):
  global rest_monitor_task
- init_db();apply_runtime_settings(settings);rest_monitor_task=asyncio.create_task(rest_monitor_loop())
+ init_db();apply_runtime_settings(settings);rest_monitor_task=asyncio.create_task(rest_monitor_loop());pqms_task=asyncio.create_task(pqms_monitor())
  try:yield
  finally:
-  rest_monitor_task.cancel()
+  pqms_task.cancel();rest_monitor_task.cancel()
   try:await rest_monitor_task
   except asyncio.CancelledError:pass
 app=FastAPI(version='4.5.1',lifespan=life);B=Path(__file__).parent;BANNERS = Path(settings.data_dir) / 'banners'
@@ -794,6 +835,23 @@ async def skip(b:Tv,x_admin_password:str=Header(default='')):
  lead=p['default_tv'] if p.get('sync_mode') else tvok(b.target_tv,p)
  targets=[d['id'] for d in pub(p)['allowed_devices']] if p.get('sync_mode') else [lead]
  debug_event('MANUAL_SKIP_BUTTON',lead,sync_mode=bool(p.get('sync_mode')),targets=targets)
+ if pqms_enabled(lead):
+  with conn() as c:
+   row=c.execute("SELECT video_id FROM queue WHERE party_id=? AND target_tv=? AND status='playing'",(p['id'],lead)).fetchone()
+  if not row:return {'ok':False,'reason':'nothing_playing'}
+  try:await pqms_request('/api/skip',{'id':row['video_id']})
+  except Exception as exc:raise HTTPException(502,'MediaServer skip failed: '+str(exc))
+  # Wait until the stream loop acknowledges skip before dispatching next.
+  import httpx
+  for _ in range(40):
+   async with httpx.AsyncClient(timeout=3.0) as client:
+    state=(await client.get(PQMS_URL+'/api/status')).json()
+   if state.get('current')!=row['video_id']:break
+   await asyncio.sleep(.1)
+  else:raise HTTPException(504,'MediaServer did not acknowledge skip')
+  await done(lead,'skipped','host_button_pqms')
+  return {'ok':True,'method':'pqms_authoritative','lead':lead}
+
  async def skip_tv(tv_id):
   try:
    await rest_command(get_tv(tv_id),'next');debug_event('MANUAL_SKIP_REST_OK',tv_id,lead=lead);return {'tv':tv_id,'ok':True}
