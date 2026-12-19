@@ -1,3 +1,8 @@
+### v4.7.5 (develop)
+- Resubmit PLAYED/SKIPPED/EVICTED titles for repeated base-playlist playback.
+- Authenticated MediaServer tab with 3-second refresh, sortable-by-state table and cache/playback overview.
+- Treat transient order-sync 400 as a retryable race on next prefetch cycle.
+
 ### 4.7.0 (develop)
 - MediaServer runtime configuration, readiness scheduling, 20-title prefetch and progress telemetry.
 

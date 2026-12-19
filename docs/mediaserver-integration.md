@@ -12,3 +12,6 @@ MediaServer CT108 runs with `--host-controlled`. PartyQueue calls `/api/queue`, 
 
 ## Limitations
 MediaServer restart mid-song is not recovered automatically; repeated YouTube IDs may be considered already PLAYED by the current MediaServer cache; HLS clients are not frame-synchronized. No production rollout until end-to-end skip and transition tests succeed.
+
+### v4.7.5
+Host -> MediaServer displays a read-only status table refreshed every three seconds. Requires host login. PLAYED/SKIPPED/EVICTED items are submitted again when they reappear in the PartyQueue window.

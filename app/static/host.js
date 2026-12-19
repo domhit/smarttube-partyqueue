@@ -1,11 +1,12 @@
 const $=s=>document.querySelector(s);
-const HOST_TABS=['party','playlist','archive','tvs','settings','debug'];
+let msBusy=false;
+const HOST_TABS=['party','playlist','archive','tvs','settings','mediaserver','debug'];
 function activateTab(name,save=true){
  if(!HOST_TABS.includes(name))name='party';
  document.querySelectorAll('[data-tab]').forEach(button=>{const active=button.dataset.tab===name;button.classList.toggle('active',active);button.setAttribute('aria-selected',active?'true':'false')});
  document.querySelectorAll('[data-tab-page]').forEach(page=>page.classList.toggle('active',page.dataset.tabPage===name));
  if(save)localStorage.setItem('partyqueue_host_tab',name);if(name==='tvs')loadTvs();if(name==='settings')loadSettings();
- if(name==='debug'){loadDebug();debugLoop()}else{clearInterval(debugTimer);debugTimer=null}
+ if(name==='debug'){loadDebug();debugLoop()}else{clearInterval(debugTimer);debugTimer=null}if(name==='mediaserver')loadMediaStatus()
 }
 function initTabs(){document.querySelectorAll('[data-tab]').forEach(button=>button.onclick=()=>activateTab(button.dataset.tab));activateTab(localStorage.getItem('partyqueue_host_tab')||'party',false)}
 
@@ -161,3 +162,23 @@ let ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.ho
  save.addEventListener('click',async()=>{try{const cfg=await request('PUT',{url:url.value,token:token.value||null});token.value='';info.textContent='Gespeichert. Stream: '+cfg.stream_url}catch(e){info.textContent='Speichern fehlgeschlagen: '+e.message}});
  async function refresh(){try{if(document.getElementById('panel').classList.contains('hidden'))return;const r=await fetch('/api/state');if(!r.ok)return;const state=await r.json(),m=state.mediaserver;if(!m){telemetry.textContent='MediaServer nicht verbunden';return}const pos=Number(m.play_position_seconds||0),dur=Number(m.play_duration_seconds||0),items=Object.values(m.items||{});telemetry.textContent='Wiedergabe: '+Math.floor(pos/60)+':'+String(Math.floor(pos%60)).padStart(2,'0')+' / '+Math.floor(dur/60)+':'+String(Math.floor(dur%60)).padStart(2,'0')+' | Vorbereitet: '+items.filter(x=>['READY_PARTIAL','READY_FULL'].includes(x.state)).length+' | '+items.map(x=>x.state).filter(Boolean).slice(0,8).join(', ')}catch(e){}}setInterval(refresh,3000);refresh();
 })();
+
+// Authenticated, read-only MediaServer dashboard.
+async function loadMediaStatus(){
+ const rows=$('#msRows'),summary=$('#msSummary');if(!rows||msBusy)return;
+ msBusy=true;
+ try{
+  const m=await api('/api/admin/mediaserver/status');
+  const items=Object.entries(m.items||{});
+  const current=m.current||'';
+  const priority={PLAYING:0,READY_PARTIAL:1,READY_FULL:2,PREPARING:3,DOWNLOADING:4,RESOLVING:5,PENDING:6,QUEUED:7,FAILED:8,AUTH_REQUIRED:9,UNAVAILABLE:10,PLAYED:11,SKIPPED:12,EVICTED:13};
+  items.sort((a,b)=>(priority[a[1].state]??20)-(priority[b[1].state]??20)||a[0].localeCompare(b[0]));
+  const fmtSec=n=>{const v=Number(n);return Number.isFinite(v)&&v>0?fmt(v):'–'};
+  rows.innerHTML=items.map(([id,x])=>`<tr class="${id===current?'ms-current':''}"><td><b>${esc(x.title||id)}</b><small>${esc(id)}</small></td><td>${esc(x.state||'–')}</td><td>${fmtSec(x.prepared_seconds)}</td><td>${fmtSec(x.duration_seconds)}</td><td>${Number(x.segments)||0}</td><td title="${esc(x.error||'')}">${esc((x.error||'').slice(0,180))}</td></tr>`).join('')||'<tr><td colspan="6">Keine Einträge</td></tr>';
+  const used=Number(m.cache?.used_bytes)||0,limit=Number(m.cache?.limit_bytes)||0;
+  summary.textContent=`${m.version||'–'} · Aktuell: ${current||'kein Titel'} · ${items.length} Einträge · Cache ${(used/1048576).toFixed(0)} / ${(limit/1048576).toFixed(0)} MiB · Wiedergabe ${fmtSec(m.play_position_seconds)} / ${fmtSec(m.play_duration_seconds)}`;
+ }catch(e){summary.textContent='Status nicht verfügbar: '+e.message}
+ finally{msBusy=false}
+}
+$('#msRefresh')?.addEventListener('click',loadMediaStatus);
+setInterval(()=>{if(document.querySelector('[data-tab-page="mediaserver"]')?.classList.contains('active'))loadMediaStatus()},3000);

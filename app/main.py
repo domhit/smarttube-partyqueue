@@ -259,21 +259,20 @@ async def prefetch_party_queue():
   rows=ensure_queue_candidates(queue_tv,20)
   known=pqms_snapshot.get('items',{})
   for row in rows:
-   if row['video_id'] in known:continue
+   if known.get(row['video_id'],{}).get('state') not in (None,'PLAYED','SKIPPED','EVICTED'):continue
    try:await pqms_request('/api/queue',{'url':'https://www.youtube.com/watch?v='+row['video_id']})
    except Exception as exc:debug_event('PQMS_PREFETCH_FAILED',queue_tv,video_id=row['video_id'],error=repr(exc))
-  # Sync the actual preparation order, not just the playback selection.
-  # Preserve all server-side pending IDs to satisfy the exact-set API contract.
   try:
-   status=await pqms_request('/api/status')
+   status=await pqms_request('/api/status',method='GET')
    pending=status.get('pending_order',[])
    items=status.get('items',{})
-   # Two ready base titles are protected as an emergency reserve.
    ready_base=sum(1 for r in rows if r['source']=='base' and items.get(r['video_id'],{}).get('state') in ('READY_FULL','READY_PARTIAL'))
    base_rescue=[r['video_id'] for r in rows if r['source']=='base' and items.get(r['video_id'],{}).get('state') not in ('READY_FULL','READY_PARTIAL','UNAVAILABLE','FAILED','AUTH_REQUIRED')][:max(0,2-ready_base)]
    wanted=base_rescue+[r['video_id'] for r in rows]
    order=list(dict.fromkeys([x for x in wanted if x in pending]+pending))
    if order!=pending:await pqms_request('/api/queue/order',{'ids':order},method='PUT')
+  except httpx.HTTPStatusError as exc:
+     if exc.response.status_code!=400:debug_event('PQMS_ORDER_SYNC_FAILED',queue_tv,error=repr(exc))
   except Exception as exc:debug_event('PQMS_ORDER_SYNC_FAILED',queue_tv,error=repr(exc))
   return
  targets=[d['id'] for d in pub(p)['allowed_devices']] if p.get('sync_mode') else [queue_tv]
@@ -542,14 +541,14 @@ async def life(app):
   pqms_task.cancel();rest_monitor_task.cancel()
   try:await rest_monitor_task
   except asyncio.CancelledError:pass
-app=FastAPI(version='4.7.4',lifespan=life);B=Path(__file__).parent;BANNERS = Path(settings.data_dir) / 'banners'
+app=FastAPI(version='4.7.5',lifespan=life);B=Path(__file__).parent;BANNERS = Path(settings.data_dir) / 'banners'
 BANNERS.mkdir(parents=True,exist_ok=True);app.mount("/banners",StaticFiles(directory=BANNERS),name="banners");app.mount('/static',StaticFiles(directory=B/'static'),name='static')
 @app.get('/')
 async def g():return FileResponse(B/'static/guest.html')
 @app.get('/host')
 async def h():return FileResponse(B/'static/host.html')
 @app.get('/api/health')
-async def health():return {'ok':True,'version':'4.7.4'}
+async def health():return {'ok':True,'version':'4.7.5'}
 
 def validate_smarttube_event(x_token,device_id):
  token=str(settings.smarttube_event_token or '')
@@ -607,7 +606,7 @@ async def process_smarttube_event(b,device_id):
 
 @app.get('/api/smarttube/event/health')
 async def smarttube_event_health(x_partyqueue_token:str=Header(default=''),x_partyqueue_device:str=Header(default='')):
- validate_smarttube_event(x_partyqueue_token,x_partyqueue_device);return {'ok':True,'protocol':1,'device_id':x_partyqueue_device,'version':'4.7.4'}
+ validate_smarttube_event(x_partyqueue_token,x_partyqueue_device);return {'ok':True,'protocol':1,'device_id':x_partyqueue_device,'version':'4.7.5'}
 @app.post('/api/smarttube/event')
 async def smarttube_event(b:SmartTubeEvent,x_partyqueue_token:str=Header(default=''),x_partyqueue_device:str=Header(default='')):
  device_id=(x_partyqueue_device or str(b.device.get('id') or '')).strip();validate_smarttube_event(x_partyqueue_token,device_id);body_device=str(b.device.get('id') or '').strip()
@@ -884,6 +883,12 @@ async def media_config(x_admin_password:str=Header(default='')):
  au(x_admin_password);cfg=pqms_config()
  return {'url':cfg['url'],'token_set':bool(cfg['token']),'stream_url':cfg['url'].rstrip('/')+'/live.m3u8' if cfg['url'] else ''}
 
+@app.get('/api/admin/mediaserver/status')
+async def media_status(x_admin_password:str=Header(default='')):
+ au(x_admin_password)
+ if not pqms_enabled('pqms'):raise HTTPException(503,'MediaServer nicht konfiguriert')
+ try:return await pqms_status()
+ except Exception as exc:raise HTTPException(502,'MediaServer nicht erreichbar: '+str(exc))
 @app.put('/api/admin/mediaserver')
 async def media_config_update(b:MediaServerConfig,x_admin_password:str=Header(default='')):
  au(x_admin_password)
@@ -1139,7 +1144,7 @@ async def playback_debug(limit:int=200,tv:Optional[str]=None,full:bool=False,x_a
  au(x_admin_password);limit=max(1,min(limit,500));events=list(diag)
  if tv:events=[x for x in events if x.get('tv')==tv]
  if not full:events=[x for x in events if x.get('kind') not in {'PROGRESS','QUEUE_WINDOW_READY','SYNC_FOLLOWER_PROGRESS'}]
- return {'version':'4.7.4','generated_at':datetime.now(ZoneInfo(settings.tz)).isoformat(timespec='seconds'),'devices':current_diag(),'smarttube_queues':await collect_smarttube_queues(),'events':events[-limit:]}
+ return {'version':'4.7.5','generated_at':datetime.now(ZoneInfo(settings.tz)).isoformat(timespec='seconds'),'devices':current_diag(),'smarttube_queues':await collect_smarttube_queues(),'events':events[-limit:]}
 
 @app.delete('/api/admin/playback-debug')
 async def playback_debug_clear(x_admin_password:str=Header(default='')):
