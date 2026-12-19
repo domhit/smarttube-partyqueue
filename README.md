@@ -32,3 +32,7 @@ Decoder-, HDR-, Codec- und Audioeinstellungen dürfen gerätespezifisch bleiben.
 - `main`: stabile Releases
 - `develop` / `develop-v*`: laufende Entwicklung
 - Tests: `pytest -q`, Python-/JavaScript-Syntax und Docker-Smoke-Build via GitHub Actions
+
+
+## Pipeline update (develop)
+MediaServer 0.4.3: one downloader and one encoder run concurrently, with two in-flight slots. PartyQueue 4.7.4: synchronizes preparation order on vote and admin priority changes; keeps two ready base titles as reserve when possible. Restart both services after deployment.

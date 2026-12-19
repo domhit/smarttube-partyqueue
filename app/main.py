@@ -262,10 +262,13 @@ async def prefetch_party_queue():
    if row['video_id'] in known:continue
    try:await pqms_request('/api/queue',{'url':'https://www.youtube.com/watch?v='+row['video_id']})
    except Exception as exc:debug_event('PQMS_PREFETCH_FAILED',queue_tv,video_id=row['video_id'],error=repr(exc))
+  # Sync the actual preparation order, not just the playback selection.
+  # Preserve all server-side pending IDs to satisfy the exact-set API contract.
   try:
-   status=await pqms_request('/api/status',method='GET')
+   status=await pqms_request('/api/status')
    pending=status.get('pending_order',[])
    items=status.get('items',{})
+   # Two ready base titles are protected as an emergency reserve.
    ready_base=sum(1 for r in rows if r['source']=='base' and items.get(r['video_id'],{}).get('state') in ('READY_FULL','READY_PARTIAL'))
    base_rescue=[r['video_id'] for r in rows if r['source']=='base' and items.get(r['video_id'],{}).get('state') not in ('READY_FULL','READY_PARTIAL','UNAVAILABLE','FAILED','AUTH_REQUIRED')][:max(0,2-ready_base)]
    wanted=base_rescue+[r['video_id'] for r in rows]
