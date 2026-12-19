@@ -1,3 +1,9 @@
+#### v4.7.6 (develop)
+- Initialize SQLite WAL once at startup instead of for every connection; add busy timeout, rollback on errors, and migration timing logs.
+- Run legacy base_playlist copy only once with a persistent migration marker.
+- Remove recap password query authentication; fetch exports with X-Admin-Password and download via Blob.
+- Add SQLite migration and recap authentication regression tests.
+
 ### v4.7.5 (develop)
 - Resubmit PLAYED/SKIPPED/EVICTED titles for repeated base-playlist playback.
 - Authenticated MediaServer tab with 3-second refresh, sortable-by-state table and cache/playback overview.

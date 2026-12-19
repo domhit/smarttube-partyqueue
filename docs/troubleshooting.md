@@ -51,3 +51,11 @@ Ein nicht mehr freigegebenes Gerät wird aus Polling, Sync und Prefetch genommen
 ## Langsamer natürlicher Titelwechsel
 
 Nach `END_DETECTED` wartet PartyQueue bis zu 20 Sekunden auf den SmartTube-Übergang. Bleibt SmartTube auf dem beendeten Titel, erscheint `END_TRANSITION_REST_RECOVERY`; PartyQueue startet dann den bereits ausgewählten Folgetitel kontrolliert per REST.
+
+### PartyQueue 4.7.6: SQLite startup
+
+Startup configures WAL once, then runs the schema migration with a 10-second busy timeout. Logs include `SQLite WAL configured` and `SQLite schema migration finished` with elapsed seconds. If the container still hangs at `Waiting for application startup`, preserve the database, WAL and SHM files and collect logs; do not delete them. Back up `/volume1/docker/smarttube-partyqueue/data/` before upgrading.
+
+### Recap export security
+
+Recap and export downloads use the `X-Admin-Password` header. Passwords in URL query strings are rejected. Previously copied URLs containing credentials should be removed from browser history and proxy logs where feasible, and the admin password should be rotated.

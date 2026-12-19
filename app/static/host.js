@@ -35,7 +35,23 @@ function bindQueue(){document.querySelectorAll('[data-up]').forEach(b=>b.onclick
 function renderQuota(q){let used=+q.search_api_calls||0,limit=+q.limit||100,pct=Math.min(100,used/limit*100),cls=used>=q.hard_stop_at?'quota-danger':used>=q.warning_at?'quota-warning':'quota-ok';$('#quotaSummary').innerHTML=`<b class="${cls}">${used} / ${limit} Suchanfragen</b> · ${Math.max(0,limit-used)} geschätzt verfügbar`;$('#quotaBar').className=cls;$('#quotaBar').style.width=`${pct}%`;$('#quotaDetails').textContent=`Cache-Treffer: ${q.search_cache_hits||0} · Playlist-Aufrufe: ${q.playlist_api_calls||0} · Fehler: ${q.search_failures||0} · Reset: ${new Date(q.reset_at).toLocaleString('de-DE')}`}
 function localDate(v){if(!v)return '–';return new Date(String(v).replace(' ','T')+'Z').toLocaleString('de-DE',{dateStyle:'medium',timeStyle:'short'})}
 function archiveDuration(p){if(!p.started_at||!p.ended_at)return p.active?'läuft':'–';return longFmt((new Date(String(p.ended_at).replace(' ','T')+'Z')-new Date(String(p.started_at).replace(' ','T')+'Z'))/1000)}
-function openExport(id,fmt){window.open(`/api/party/${id}/export/${fmt}?password=${encodeURIComponent($('#pw').value)}`)}
+async function openExport(id,fmt){
+ // Open a blank tab synchronously to avoid popup blockers for HTML recaps.
+ const tab=fmt==='html'?window.open('','_blank'):null;
+ try{
+  const r=await fetch(`/api/party/${encodeURIComponent(id)}/export/${encodeURIComponent(fmt)}`,{headers:{'x-admin-password':$('#pw').value},cache:'no-store'});
+  if(!r.ok){let error=await r.json().catch(()=>({}));throw Error(error.detail||`HTTP ${r.status}`)}
+  const blob=await r.blob(),url=URL.createObjectURL(blob);
+  if(fmt==='html'){
+   if(!tab)throw Error('Popup blockiert. Bitte Popups für PartyQueue erlauben.');
+   tab.location.replace(url);
+   // Keep blob URL alive while recap tab is open; revoke after a generous timeout.
+   setTimeout(()=>URL.revokeObjectURL(url),600000);
+  }else{
+   const a=document.createElement('a');a.href=url;a.download=`party-recap-${id}.${fmt}`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+  }
+ }catch(e){if(tab&&!tab.closed)tab.close();toast('Export: '+e.message)}
+}
 let archiveItems=[];
 async function loadArchive(){try{archiveItems=await api('/api/admin/parties');renderArchive()}catch(e){toast(e.message)}}
 function archiveSearchText(p){return [p.name,p.started_at,p.ended_at,p.top_requester,p.top_artist,p.top_voted_title,p.top_hype_title].join(' ').toLowerCase()}
