@@ -32,3 +32,7 @@ Decoder-, HDR-, Codec- und Audioeinstellungen dürfen gerätespezifisch bleiben.
 - `main`: stabile Releases
 - `develop` / `develop-v*`: laufende Entwicklung
 - Tests: `pytest -q`, Python-/JavaScript-Syntax und Docker-Smoke-Build via GitHub Actions
+
+
+### MediaServer cookies (4.7.8)
+The Host MediaServer tab shows cookie health, manual check and upload. Uploads are forwarded to CT108 over the configured LAN API; cookies are not saved in PartyQueue SQLite.

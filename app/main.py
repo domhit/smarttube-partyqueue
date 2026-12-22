@@ -8,7 +8,7 @@ from typing import Optional,Any
 from datetime import datetime,timezone
 from zoneinfo import ZoneInfo
 import httpx
-from fastapi import FastAPI,Header,HTTPException,WebSocket,WebSocketDisconnect,UploadFile,File
+from fastapi import FastAPI,Header,HTTPException,WebSocket,WebSocketDisconnect,UploadFile,File,Request
 from fastapi.responses import FileResponse,HTMLResponse,PlainTextResponse,StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -543,14 +543,14 @@ async def life(app):
   pqms_task.cancel();rest_monitor_task.cancel()
   try:await rest_monitor_task
   except asyncio.CancelledError:pass
-app=FastAPI(version='4.7.7',lifespan=life);B=Path(__file__).parent;BANNERS = Path(settings.data_dir) / 'banners'
+app=FastAPI(version='4.7.8',lifespan=life);B=Path(__file__).parent;BANNERS = Path(settings.data_dir) / 'banners'
 BANNERS.mkdir(parents=True,exist_ok=True);app.mount("/banners",StaticFiles(directory=BANNERS),name="banners");app.mount('/static',StaticFiles(directory=B/'static'),name='static')
 @app.get('/')
 async def g():return FileResponse(B/'static/guest.html')
 @app.get('/host')
 async def h():return FileResponse(B/'static/host.html')
 @app.get('/api/health')
-async def health():return {'ok':True,'version':'4.7.7'}
+async def health():return {'ok':True,'version':'4.7.8'}
 
 def validate_smarttube_event(x_token,device_id):
  token=str(settings.smarttube_event_token or '')
@@ -608,7 +608,7 @@ async def process_smarttube_event(b,device_id):
 
 @app.get('/api/smarttube/event/health')
 async def smarttube_event_health(x_partyqueue_token:str=Header(default=''),x_partyqueue_device:str=Header(default='')):
- validate_smarttube_event(x_partyqueue_token,x_partyqueue_device);return {'ok':True,'protocol':1,'device_id':x_partyqueue_device,'version':'4.7.7'}
+ validate_smarttube_event(x_partyqueue_token,x_partyqueue_device);return {'ok':True,'protocol':1,'device_id':x_partyqueue_device,'version':'4.7.8'}
 @app.post('/api/smarttube/event')
 async def smarttube_event(b:SmartTubeEvent,x_partyqueue_token:str=Header(default=''),x_partyqueue_device:str=Header(default='')):
  device_id=(x_partyqueue_device or str(b.device.get('id') or '')).strip();validate_smarttube_event(x_partyqueue_token,device_id);body_device=str(b.device.get('id') or '').strip()
@@ -891,6 +891,35 @@ async def media_status(x_admin_password:str=Header(default='')):
  if not pqms_enabled('pqms'):raise HTTPException(503,'MediaServer nicht konfiguriert')
  try:return await pqms_status()
  except Exception as exc:raise HTTPException(502,'MediaServer nicht erreichbar: '+str(exc))
+@app.get('/api/admin/mediaserver/cookies/status')
+async def media_cookies_status(x_admin_password:str=Header(default='')):
+ au(x_admin_password)
+ return await _media_cookie_proxy('GET','/api/cookies/status')
+
+@app.post('/api/admin/mediaserver/cookies/check')
+async def media_cookies_check(x_admin_password:str=Header(default='')):
+ au(x_admin_password)
+ return await _media_cookie_proxy('POST','/api/cookies/check')
+
+@app.post('/api/admin/mediaserver/cookies/upload')
+async def media_cookies_upload(request:Request,x_admin_password:str=Header(default='')):
+ au(x_admin_password)
+ length=request.headers.get('content-length','')
+ if not length.isdigit() or not 0<int(length)<=1024*1024:raise HTTPException(413,'Cookie-Datei zu groß oder leer')
+ data=await request.body()
+ if not data or len(data)>1024*1024:raise HTTPException(413,'Cookie-Datei zu groß oder leer')
+ return await _media_cookie_proxy('POST','/api/cookies/upload',data)
+
+async def _media_cookie_proxy(method,path,data=None):
+ if not pqms_enabled('pqms'):raise HTTPException(503,'MediaServer nicht konfiguriert')
+ try:
+  async with httpx.AsyncClient(timeout=100) as client:
+   response=await client.request(method,pqms_url()+path,headers={'X-API-Key':pqms_token(),**({'Content-Type':'text/plain'} if data is not None else {})},content=data)
+  if response.status_code>=400:raise HTTPException(response.status_code,response.json().get('error','MediaServer-Fehler'))
+  return response.json()
+ except HTTPException:raise
+ except Exception:raise HTTPException(502,'MediaServer nicht erreichbar')
+
 @app.put('/api/admin/mediaserver')
 async def media_config_update(b:MediaServerConfig,x_admin_password:str=Header(default='')):
  au(x_admin_password)
@@ -1146,7 +1175,7 @@ async def playback_debug(limit:int=200,tv:Optional[str]=None,full:bool=False,x_a
  au(x_admin_password);limit=max(1,min(limit,500));events=list(diag)
  if tv:events=[x for x in events if x.get('tv')==tv]
  if not full:events=[x for x in events if x.get('kind') not in {'PROGRESS','QUEUE_WINDOW_READY','SYNC_FOLLOWER_PROGRESS'}]
- return {'version':'4.7.7','generated_at':datetime.now(ZoneInfo(settings.tz)).isoformat(timespec='seconds'),'devices':current_diag(),'smarttube_queues':await collect_smarttube_queues(),'events':events[-limit:]}
+ return {'version':'4.7.8','generated_at':datetime.now(ZoneInfo(settings.tz)).isoformat(timespec='seconds'),'devices':current_diag(),'smarttube_queues':await collect_smarttube_queues(),'events':events[-limit:]}
 
 @app.delete('/api/admin/playback-debug')
 async def playback_debug_clear(x_admin_password:str=Header(default='')):

@@ -195,3 +195,33 @@ async function loadMediaStatus(){
 }
 $('#msRefresh')?.addEventListener('click',loadMediaStatus);
 setInterval(()=>{if(document.querySelector('[data-tab-page="mediaserver"]')?.classList.contains('active'))loadMediaStatus()},3000);
+
+// Cookie management: refresh at most every 30 seconds; warn even outside MediaServer tab.
+let lastCookiePoll=0;
+async function loadCookieStatus(force=false){
+ if(!force && Date.now()-lastCookiePoll<30000)return;
+ lastCookiePoll=Date.now();
+ const label=$('#msCookieStatus');
+ try{
+  const c=await api('api/admin/mediaserver/cookies/status');
+  if(label)label.textContent=`Cookie-Status: ${c.state} · ${c.message} · letzte Prüfung: ${c.checked_at?new Date(c.checked_at*1000).toLocaleString():'–'}`;
+  let banner=$('#msCookieWarning');
+  if(!banner){banner=document.createElement('div');banner.id='msCookieWarning';banner.setAttribute('role','alert');banner.style.cssText='background:#7f2525;color:white;padding:10px;border-radius:8px;margin:8px';document.body.prepend(banner)}
+  banner.hidden=!['INVALID','MISSING'].includes(c.state);
+  if(!banner.hidden)banner.textContent='MediaServer: YouTube-Cookies prüfen! '+c.message;
+ }catch(e){if(label)label.textContent='Cookie-Status nicht verfügbar: '+e.message}
+}
+$('#msCookieCheck')?.addEventListener('click',async()=>{
+ try{await api('api/admin/mediaserver/cookies/check',{method:'POST'});lastCookiePoll=0;await loadCookieStatus(true)}catch(e){alert(e.message)}
+});
+$('#msCookieUpload')?.addEventListener('click',async()=>{
+ const f=$('#msCookieFile')?.files?.[0];if(!f)return alert('Bitte cookies.txt auswählen');
+ if(f.size>1048576)return alert('Datei zu groß (maximal 1 MiB)');
+ try{
+  const body=await f.arrayBuffer();
+  await api('api/admin/mediaserver/cookies/upload',{method:'POST',body:new Uint8Array(body),headers:{'Content-Type':'text/plain'}});
+  lastCookiePoll=0;await loadCookieStatus(true);
+ }catch(e){alert(e.message)}
+});
+setInterval(()=>loadCookieStatus(),30000);
+setTimeout(()=>loadCookieStatus(true),2000);

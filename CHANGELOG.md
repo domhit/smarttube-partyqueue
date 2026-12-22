@@ -1,3 +1,6 @@
+## 4.7.8
+- MediaServer cookie health warning, manual check and upload in Host UI.
+
 #### v4.7.7 (develop)
 - Prevent infinite prefetch loops with short or exhausted base playlists; select distinct available titles without retrying.
 - Keep v4.7.6 SQLite connection and recap export security fixes.
