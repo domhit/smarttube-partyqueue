@@ -1,3 +1,6 @@
+## 4.7.9
+- Dynamic backend version in Host/Guest, cache-busted frontend assets, per-video auth method display.
+
 ## 4.7.8
 - MediaServer cookie health warning, manual check and upload in Host UI.
 

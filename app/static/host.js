@@ -187,7 +187,7 @@ async function loadMediaStatus(){
   const priority={PLAYING:0,READY_PARTIAL:1,READY_FULL:2,PREPARING:3,DOWNLOADING:4,RESOLVING:5,PENDING:6,QUEUED:7,FAILED:8,AUTH_REQUIRED:9,UNAVAILABLE:10,PLAYED:11,SKIPPED:12,EVICTED:13};
   items.sort((a,b)=>(priority[a[1].state]??20)-(priority[b[1].state]??20)||a[0].localeCompare(b[0]));
   const fmtSec=n=>{const v=Number(n);return Number.isFinite(v)&&v>0?fmt(v):'–'};
-  rows.innerHTML=items.map(([id,x])=>`<tr class="${id===current?'ms-current':''}"><td><b>${esc(x.title||id)}</b><small>${esc(id)}</small></td><td>${esc(x.state||'–')}</td><td>${fmtSec(x.prepared_seconds)}</td><td>${fmtSec(x.duration_seconds)}</td><td>${Number(x.segments)||0}</td><td title="${esc(x.error||'')}">${esc((x.error||'').slice(0,180))}</td></tr>`).join('')||'<tr><td colspan="6">Keine Einträge</td></tr>';
+  rows.innerHTML=items.map(([id,x])=>`<tr class="${id===current?'ms-current':''}"><td><b>${esc(x.title||id)}</b><small>${esc(id)}</small></td><td>${esc(x.state||'–')}<small>${esc(({ANONYMOUS:'Anonym',COOKIE_FALLBACK:'Cookie-Fallback',PENDING:''})[x.auth_method]||'')}</small></td><td>${fmtSec(x.prepared_seconds)}</td><td>${fmtSec(x.duration_seconds)}</td><td>${Number(x.segments)||0}</td><td title="${esc(x.error||'')}">${esc((x.error||'').slice(0,180))}</td></tr>`).join('')||'<tr><td colspan="6">Keine Einträge</td></tr>';
   const used=Number(m.cache?.used_bytes)||0,limit=Number(m.cache?.limit_bytes)||0;
   summary.textContent=`${m.version||'–'} · Aktuell: ${current||'kein Titel'} · ${items.length} Einträge · Cache ${(used/1048576).toFixed(0)} / ${(limit/1048576).toFixed(0)} MiB · Wiedergabe ${fmtSec(m.play_position_seconds)} / ${fmtSec(m.play_duration_seconds)}`;
  }catch(e){summary.textContent='Status nicht verfügbar: '+e.message}
@@ -225,3 +225,14 @@ $('#msCookieUpload')?.addEventListener('click',async()=>{
 });
 setInterval(()=>loadCookieStatus(),30000);
 setTimeout(()=>loadCookieStatus(true),2000);
+
+// Always display the backend version; ignore stale HTTP cache entries.
+(async function syncFrontendVersion(){
+ try{
+  const r=await fetch('/api/health',{cache:'no-store'});
+  if(!r.ok)return;
+  const info=await r.json();
+  const heading=document.querySelector('h1');
+  if(heading && info.version)heading.textContent=heading.textContent.replace(/V(?:\d+\.\d+\.\d+|…)/i,'V'+info.version);
+ }catch(e){console.warn('Version konnte nicht geladen werden')}
+})();

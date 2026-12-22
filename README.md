@@ -36,3 +36,5 @@ Decoder-, HDR-, Codec- und Audioeinstellungen dürfen gerätespezifisch bleiben.
 
 ### MediaServer cookies (4.7.8)
 The Host MediaServer tab shows cookie health, manual check and upload. Uploads are forwarded to CT108 over the configured LAN API; cookies are not saved in PartyQueue SQLite.
+
+Host and Guest load the version from `/api/health` and use versioned frontend assets.
