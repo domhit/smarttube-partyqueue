@@ -254,6 +254,7 @@ async def prefetch_next(device_tv,queue_tv=None):
    queue_health.setdefault(device_tv,{})['error']=repr(e);queue_health[device_tv]['error_at']=time.monotonic();debug_event('QUEUE_PREFETCH_ERROR',device_tv,queue_tv=queue_tv,error=repr(e));return False
 
 async def prefetch_party_queue():
+ if party_transitioning:return
  p=party()
  if not p:return
  queue_tv=p['default_tv']
@@ -431,6 +432,8 @@ async def play_watchdog(tv,queue_id,x):
   debug_event('PLAY_CONFIRM_FAILED',tv,queue_id=queue_id,video_id=x.get('video_id'),title=x.get('title'),live_video_id=live_video);await cast()
  except asyncio.CancelledError:pass
 PQMS_TARGET_TV='pqms'
+party_transition_lock=asyncio.Lock()
+party_transitioning=False
 def pqms_url():return pqms_config()['url'].rstrip('/')
 def pqms_token():return pqms_config()['token']
 async def pqms_status():
@@ -443,9 +446,21 @@ async def pqms_status():
 def pqms_enabled(tv):
  return bool(pqms_url() and pqms_token() and tv=='pqms')
 
-async def pqms_request(path, payload=None, method="POST"):
+async def pqms_flush():
+ if not pqms_enabled('pqms'):return
+ try:
+  result=await pqms_request('/api/flush',{},timeout=40.0)
+  if not result.get('ok') or result.get('current') is not None or result.get('pending_order'):
+   raise RuntimeError('MediaServer hat den Flush nicht bestaetigt')
+  pqms_snapshot.clear();pqms_missing_since.clear();pqms_recovery_cooldown.clear()
+  debug_event('PQMS_FLUSH_OK','pqms')
+ except Exception as exc:
+  debug_event('PQMS_FLUSH_FAILED','pqms',error=repr(exc))
+  raise HTTPException(502,'MediaServer-Flush fehlgeschlagen. Party bleibt unveraendert.') from exc
+
+async def pqms_request(path, payload=None, method="POST", timeout=8.0):
  import httpx
- async with httpx.AsyncClient(timeout=8.0) as client:
+ async with httpx.AsyncClient(timeout=timeout) as client:
   r=await client.request(method,pqms_url()+path,json=payload,headers={'X-API-Key':pqms_token()})
   r.raise_for_status()
   return r.json()
@@ -461,6 +476,8 @@ pqms_recovery_cooldown={}
 async def pqms_monitor():
  import httpx
  while True:
+  if party_transitioning:
+   await asyncio.sleep(.2);continue
   try:
    if pqms_enabled('pqms'):
     async with httpx.AsyncClient(timeout=5.0) as client:
@@ -526,6 +543,7 @@ def base(c,p,tv):
  if not a:return None
  used=[r['playlist_item_id'] for r in c.execute('SELECT playlist_item_id FROM base_play_history WHERE party_id=? AND target_tv=? ORDER BY id DESC LIMIT ?',(p['id'],tv,settings.base_playlist_recent_exclude))];x=random.choice([z for z in a if z['id'] not in used]or a);c.execute('INSERT INTO base_play_history(target_tv,playlist_item_id,party_id) VALUES(?,?,?)',(tv,x['id'],p['id']));return x
 async def nxt(tv):
+ if party_transitioning:return False
  p=party();tv=tvok(tv,p);debug_event('NEXT_ENTER',tv,party_id=p['id']);l=locks.setdefault(tv,asyncio.Lock())
  async with l:
   with conn() as c:
@@ -543,7 +561,13 @@ async def nxt(tv):
     b=base(c,p,tv)
     if not b:debug_event('NEXT_NO_ITEM',tv,party_id=p['id']);return False
     k=c.execute("INSERT INTO queue(video_id,title,channel,thumbnail,duration_seconds,requested_by,target_tv,position,source,status,party_id,playlist_id,started_at) VALUES(?,?,?,?,?,'Grundplaylist',?,0,'base','playing',?,?,CURRENT_TIMESTAMP)",(b['video_id'],b['title'],b['channel'],b['thumbnail'],b['duration_seconds'],tv,p['id'],p['playlist_id']));x={**b,'id':k.lastrowid,'target_tv':tv,'source':'base'};debug_event('NEXT_BASE_SELECTED',tv,queue_id=x['id'],video_id=x['video_id'],title=x['title'],duration=x.get('duration_seconds'))
-  await play(x);await cast();return True
+  try:await play(x)
+  except Exception:
+   # A rejected /api/play must not leave a phantom 'playing' row.
+   with conn() as c:c.execute("UPDATE queue SET status='queued',started_at=NULL WHERE id=? AND status='playing'",(x['id'],))
+   await cast()
+   return False
+  await cast();return True
 async def done(tv,st='played',reason='unspecified'):
  if pqms_enabled(tv) and reason!='pqms_monitor' and reason!='host_button_pqms':
   debug_event('PQMS_IGNORED_EXTERNAL_DONE',tv,reason=reason);return
@@ -568,14 +592,14 @@ async def life(app):
   pqms_task.cancel();rest_monitor_task.cancel()
   try:await rest_monitor_task
   except asyncio.CancelledError:pass
-app=FastAPI(version='4.7.10',lifespan=life);B=Path(__file__).parent;BANNERS = Path(settings.data_dir) / 'banners'
+app=FastAPI(version='4.7.11',lifespan=life);B=Path(__file__).parent;BANNERS = Path(settings.data_dir) / 'banners'
 BANNERS.mkdir(parents=True,exist_ok=True);app.mount("/banners",StaticFiles(directory=BANNERS),name="banners");app.mount('/static',StaticFiles(directory=B/'static'),name='static')
 @app.get('/')
 async def g():return FileResponse(B/'static/guest.html')
 @app.get('/host')
 async def h():return FileResponse(B/'static/host.html')
 @app.get('/api/health')
-async def health():return {'ok':True,'version':'4.7.10'}
+async def health():return {'ok':True,'version':'4.7.11'}
 
 def validate_smarttube_event(x_token,device_id):
  token=str(settings.smarttube_event_token or '')
@@ -633,7 +657,7 @@ async def process_smarttube_event(b,device_id):
 
 @app.get('/api/smarttube/event/health')
 async def smarttube_event_health(x_partyqueue_token:str=Header(default=''),x_partyqueue_device:str=Header(default='')):
- validate_smarttube_event(x_partyqueue_token,x_partyqueue_device);return {'ok':True,'protocol':1,'device_id':x_partyqueue_device,'version':'4.7.10'}
+ validate_smarttube_event(x_partyqueue_token,x_partyqueue_device);return {'ok':True,'protocol':1,'device_id':x_partyqueue_device,'version':'4.7.11'}
 @app.post('/api/smarttube/event')
 async def smarttube_event(b:SmartTubeEvent,x_partyqueue_token:str=Header(default=''),x_partyqueue_device:str=Header(default='')):
  device_id=(x_partyqueue_device or str(b.device.get('id') or '')).strip();validate_smarttube_event(x_partyqueue_token,device_id);body_device=str(b.device.get('id') or '').strip()
@@ -1089,44 +1113,64 @@ async def party_delete(pid:int,x_admin_password:str=Header(default='')):
 
 @app.post('/api/admin/party/close')
 async def party_close(x_admin_password:str=Header(default='')):
- au(x_admin_password);p=party()
- if not p:raise HTTPException(409,'Es läuft keine Party')
- with conn() as c:close_party(c,p)
- pb.clear();guard.clear();rest_unavailable_since.clear();sync_recovery.clear();queue_recovery_after.clear();natural_end_pending.clear()
- for item in play_pending.values():
-  if item.get('task') and not item['task'].done():item['task'].cancel()
- play_pending.clear()
- for task in idle.values():
-  if not task.done():task.cancel()
- idle.clear();await cast();return {'ok':True,'party_id':p['id']}
+ global party_transitioning
+ async with party_transition_lock:
+  party_transitioning=True
+  try:
+    au(x_admin_password);p=party()
+    if not p:raise HTTPException(409,'Es läuft keine Party')
+    await pqms_flush()
+    with conn() as c:close_party(c,p)
+    pb.clear();guard.clear();rest_unavailable_since.clear();sync_recovery.clear();queue_recovery_after.clear();natural_end_pending.clear()
+    for item in play_pending.values():
+     if item.get('task') and not item['task'].done():item['task'].cancel()
+    play_pending.clear()
+    for task in idle.values():
+     if not task.done():task.cancel()
+    idle.clear();await cast();return {'ok':True,'party_id':p['id']}
+  finally:
+   party_transitioning=False
 
 @app.post('/api/admin/parties')
 async def party_create(b:PartyCreate,x_admin_password:str=Header(default='')):
- au(x_admin_password);name=b.name.strip()
- if not name:raise HTTPException(400,'Partyname fehlt')
- current=party()
- available_devices=devices()
- selected_default_tv=default_tv()
- if b.clone_current and not current:raise HTTPException(409,'Keine aktive Party zum Klonen vorhanden')
- with conn() as c:
-  if current:close_party(c,current)
-  if b.clone_current:
-   values={k:current[k] for k in ('playlist_id','allowed_devices','default_tv','request_limit','repeat_window','upvote_sort','playlist_enabled','sync_mode')};values['detect_external_skip']=1
-  else:
-   available=available_devices
-   if not available:raise HTTPException(409,'Bitte zuerst mindestens einen aktiven TV anlegen')
-   allowed=b.allowed_devices or [x['id'] for x in available]
-   selected_default=b.default_tv if b.default_tv in allowed else (selected_default_tv if selected_default_tv in allowed else allowed[0])
-   values={'playlist_id':b.playlist_id or 1,'allowed_devices':','.join(allowed),'default_tv':selected_default,'request_limit':settings.max_requests_per_guest if b.request_limit is None else b.request_limit,'repeat_window':settings.base_playlist_recent_exclude if b.repeat_window is None else b.repeat_window,'upvote_sort':1 if b.upvote_sort is None else int(b.upvote_sort),'detect_external_skip':1,'playlist_enabled':1 if b.playlist_enabled is None else int(b.playlist_enabled),'sync_mode':0 if b.sync_mode is None else int(b.sync_mode)}
-  validate_sync_config(bool(values['sync_mode']),values['allowed_devices'].split(','),values['default_tv'])
-  r=c.execute("INSERT INTO parties(name,playlist_id,allowed_devices,default_tv,request_limit,repeat_window,queue_locked,upvote_sort,detect_external_skip,playlist_enabled,sync_mode,active,started_at,ended_at) VALUES(?,?,?,?,?,?,0,?,?,?,?,?,CURRENT_TIMESTAMP,NULL)",(name,values['playlist_id'],values['allowed_devices'],values['default_tv'],values['request_limit'],values['repeat_window'],values['upvote_sort'],values['detect_external_skip'],values['playlist_enabled'],values['sync_mode'],1))
- pb.clear();guard.clear();rest_unavailable_since.clear();sync_recovery.clear();queue_recovery_after.clear();natural_end_pending.clear()
- for item in play_pending.values():
-  if item.get('task') and not item['task'].done():item['task'].cancel()
- play_pending.clear()
- for task in idle.values():
-  if not task.done():task.cancel()
- idle.clear();await cast();return {'ok':True,'id':r.lastrowid}
+ global party_transitioning
+ async with party_transition_lock:
+  party_transitioning=True
+  try:
+    au(x_admin_password);name=b.name.strip()
+    if not name:raise HTTPException(400,'Partyname fehlt')
+    current=party()
+    available_devices=devices()
+    selected_default_tv=default_tv()
+    if b.clone_current and not current:raise HTTPException(409,'Keine aktive Party zum Klonen vorhanden')
+    if not b.clone_current:
+     if b.playlist_id is None:raise HTTPException(400,'Bitte vor dem Start eine Grundplaylist waehlen')
+     with conn() as c:
+      if not c.execute('SELECT 1 FROM playlists WHERE id=?',(b.playlist_id,)).fetchone():
+       raise HTTPException(404,'Grundplaylist nicht gefunden')
+    await pqms_flush()
+    with conn() as c:
+     if current:close_party(c,current)
+     if b.clone_current:
+      values={k:current[k] for k in ('playlist_id','allowed_devices','default_tv','request_limit','repeat_window','upvote_sort','playlist_enabled','sync_mode')};values['detect_external_skip']=1
+     else:
+      available=available_devices
+      if not available:raise HTTPException(409,'Bitte zuerst mindestens einen aktiven TV anlegen')
+      allowed=b.allowed_devices or [x['id'] for x in available]
+      selected_default=b.default_tv if b.default_tv in allowed else (selected_default_tv if selected_default_tv in allowed else allowed[0])
+      values={'playlist_id':b.playlist_id,'allowed_devices':','.join(allowed),'default_tv':selected_default,'request_limit':settings.max_requests_per_guest if b.request_limit is None else b.request_limit,'repeat_window':settings.base_playlist_recent_exclude if b.repeat_window is None else b.repeat_window,'upvote_sort':1 if b.upvote_sort is None else int(b.upvote_sort),'detect_external_skip':1,'playlist_enabled':1 if b.playlist_enabled is None else int(b.playlist_enabled),'sync_mode':0 if b.sync_mode is None else int(b.sync_mode)}
+     validate_sync_config(bool(values['sync_mode']),values['allowed_devices'].split(','),values['default_tv'])
+     r=c.execute("INSERT INTO parties(name,playlist_id,allowed_devices,default_tv,request_limit,repeat_window,queue_locked,upvote_sort,detect_external_skip,playlist_enabled,sync_mode,active,started_at,ended_at) VALUES(?,?,?,?,?,?,0,?,?,?,?,?,CURRENT_TIMESTAMP,NULL)",(name,values['playlist_id'],values['allowed_devices'],values['default_tv'],values['request_limit'],values['repeat_window'],values['upvote_sort'],values['detect_external_skip'],values['playlist_enabled'],values['sync_mode'],1))
+    pb.clear();guard.clear();rest_unavailable_since.clear();sync_recovery.clear();queue_recovery_after.clear();natural_end_pending.clear()
+    for item in play_pending.values():
+     if item.get('task') and not item['task'].done():item['task'].cancel()
+    play_pending.clear()
+    for task in idle.values():
+     if not task.done():task.cancel()
+    idle.clear();await cast();return {'ok':True,'id':r.lastrowid}
+  finally:
+   party_transitioning=False
+
 async def enforce_partyqueue_video(tv,p,live_video,reason='foreign_live_video'):
  expected=playing_item(tv)
  if not expected:return False
@@ -1209,7 +1253,7 @@ async def playback_debug(limit:int=200,tv:Optional[str]=None,full:bool=False,x_a
  au(x_admin_password);limit=max(1,min(limit,500));events=list(diag)
  if tv:events=[x for x in events if x.get('tv')==tv]
  if not full:events=[x for x in events if x.get('kind') not in {'PROGRESS','QUEUE_WINDOW_READY','SYNC_FOLLOWER_PROGRESS'}]
- return {'version':'4.7.10','generated_at':datetime.now(ZoneInfo(settings.tz)).isoformat(timespec='seconds'),'devices':current_diag(),'smarttube_queues':await collect_smarttube_queues(),'events':events[-limit:]}
+ return {'version':'4.7.11','generated_at':datetime.now(ZoneInfo(settings.tz)).isoformat(timespec='seconds'),'devices':current_diag(),'smarttube_queues':await collect_smarttube_queues(),'events':events[-limit:]}
 
 @app.delete('/api/admin/playback-debug')
 async def playback_debug_clear(x_admin_password:str=Header(default='')):

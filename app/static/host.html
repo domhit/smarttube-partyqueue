@@ -69,5 +69,6 @@
 </div><div class="actions modal-actions"><button class="secondary" id="tvEditorCancel" type="button">Abbrechen</button><button type="submit">Speichern</button></div></form></div></div>
 <div id="toast"></div>
 <script src="/static/host.js?v=4.7.9"></script>
+<dialog id="createPartyDialog" aria-labelledby="createPartyTitle"><form id="createPartyForm" method="dialog" class="card"><h2 id="createPartyTitle">Neue Party erstellen</h2><label>Partyname <input id="createPartyName" required maxlength="100" autocomplete="off"></label><label>Grundplaylist <select id="createPartyPlaylist" required></select></label><p class="muted">Die Queue wird erst nach dem Start mit dieser Playlist befuellt. Eine laufende Party wird vorher beendet und der MediaServer geleert.</p><div class="actions"><button type="button" class="secondary" id="createPartyCancel">Abbrechen</button><button type="submit" id="createPartyConfirm">Party starten</button></div></form></dialog>
 </body>
 </html>

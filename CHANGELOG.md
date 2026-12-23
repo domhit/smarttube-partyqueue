@@ -1,3 +1,10 @@
+# 4.7.11
+
+- Authenticated MediaServer flush before party close or replacement; fail closed on errors.
+- Playlist editor initialized without active party.
+- New party dialog selects base playlist before creation.
+- Failed /api/play rolls back playing row to queued.
+
 ### 4.7.10
 - Recover orphaned MediaServer playback, retry missing requests, and allow host skip when server is already idle.
 - Roll back a queue item if the initial play request fails.
