@@ -456,6 +456,8 @@ async def pqms_play(x):
  await pqms_request('/api/play',{'id':vid})
 
 pqms_snapshot={}
+pqms_missing_since={}
+pqms_recovery_cooldown={}
 async def pqms_monitor():
  import httpx
  while True:
@@ -463,22 +465,45 @@ async def pqms_monitor():
    if pqms_enabled('pqms'):
     async with httpx.AsyncClient(timeout=5.0) as client:
      r=await client.get(pqms_url()+'/api/status');r.raise_for_status();state=r.json()
-     pqms_snapshot.clear();pqms_snapshot.update(state)
-     await cast()
+    pqms_snapshot.clear();pqms_snapshot.update(state)
+    await cast()
     p=party()
     if p:
      with conn() as c:
-      row=c.execute("SELECT video_id FROM queue WHERE party_id=? AND target_tv=? AND status='playing'",(p['id'],PQMS_TARGET_TV)).fetchone()
-     # Mark permanently unavailable queue items without touching playlist source records.
+      row=c.execute("SELECT id,video_id,started_at FROM queue WHERE party_id=? AND target_tv=? AND status='playing'",(p['id'],PQMS_TARGET_TV)).fetchone()
      blocked=[vid for vid,item in state.get('items',{}).items() if item.get('state') in ('UNAVAILABLE','AUTH_REQUIRED')]
      if blocked:
       with conn() as c:
        for vid in blocked:
         c.execute("UPDATE queue SET status='skipped',finished_at=CURRENT_TIMESTAMP WHERE party_id=? AND target_tv='pqms' AND status='queued' AND video_id=?",(p['id'],vid))
-     if not row and state.get('current') is None:
-      await nxt(PQMS_TARGET_TV)
-     if row and state.get('items',{}).get(row['video_id'],{}).get('state') in ('PLAYED','FAILED'):
-      await done(PQMS_TARGET_TV,'played' if state['items'][row['video_id']]['state']=='PLAYED' else 'failed','pqms_monitor')
+     if not row:
+      pqms_missing_since.clear()
+      if state.get('current') is None and state.get('requested') is None:
+       await nxt(PQMS_TARGET_TV)
+     else:
+      vid=row['video_id'];item=state.get('items',{}).get(vid);item_state=(item or {}).get('state')
+      if item_state in ('PLAYED','FAILED','UNAVAILABLE','AUTH_REQUIRED','SKIPPED'):
+       pqms_missing_since.pop(vid,None)
+       await done(PQMS_TARGET_TV,'played' if item_state=='PLAYED' else 'skipped' if item_state=='SKIPPED' else 'failed','pqms_monitor')
+      elif state.get('current')==vid or state.get('requested')==vid or state.get('selected')==vid:
+       pqms_missing_since.pop(vid,None)
+      else:
+       now=time.monotonic();since=pqms_missing_since.setdefault(vid,now)
+       # Allow normal transitions, preparation and delayed status snapshots to settle.
+       if now-since>=15 and now>=pqms_recovery_cooldown.get(vid,0):
+        pqms_recovery_cooldown[vid]=now+30
+        debug_event('PQMS_ORPHAN_RECOVERY',PQMS_TARGET_TV,video_id=vid,media_current=state.get('current'),media_requested=state.get('requested'),media_state=item_state,missing_seconds=round(now-since,1))
+        # A ready title may have lost its request. Retry only if MediaServer is idle.
+        if state.get('current') is None and state.get('requested') is None and item_state in ('READY_FULL','READY_PARTIAL','PENDING','DOWNLOADING','RESOLVING','PREPARING'):
+         try:
+          await pqms_request('/api/play',{'id':vid})
+          debug_event('PQMS_ORPHAN_REREQUESTED',PQMS_TARGET_TV,video_id=vid)
+          pqms_missing_since.pop(vid,None)
+         except Exception as exc:
+          debug_event('PQMS_ORPHAN_RETRY_FAILED',PQMS_TARGET_TV,video_id=vid,error=repr(exc))
+        elif state.get('current') is None and state.get('requested') is None:
+         await done(PQMS_TARGET_TV,'failed','pqms_monitor')
+  except asyncio.CancelledError:raise
   except Exception as exc:
    log.warning('PQMS monitor: %s',exc)
   await asyncio.sleep(2)
@@ -543,14 +568,14 @@ async def life(app):
   pqms_task.cancel();rest_monitor_task.cancel()
   try:await rest_monitor_task
   except asyncio.CancelledError:pass
-app=FastAPI(version='4.7.9',lifespan=life);B=Path(__file__).parent;BANNERS = Path(settings.data_dir) / 'banners'
+app=FastAPI(version='4.7.10',lifespan=life);B=Path(__file__).parent;BANNERS = Path(settings.data_dir) / 'banners'
 BANNERS.mkdir(parents=True,exist_ok=True);app.mount("/banners",StaticFiles(directory=BANNERS),name="banners");app.mount('/static',StaticFiles(directory=B/'static'),name='static')
 @app.get('/')
 async def g():return FileResponse(B/'static/guest.html')
 @app.get('/host')
 async def h():return FileResponse(B/'static/host.html')
 @app.get('/api/health')
-async def health():return {'ok':True,'version':'4.7.9'}
+async def health():return {'ok':True,'version':'4.7.10'}
 
 def validate_smarttube_event(x_token,device_id):
  token=str(settings.smarttube_event_token or '')
@@ -608,7 +633,7 @@ async def process_smarttube_event(b,device_id):
 
 @app.get('/api/smarttube/event/health')
 async def smarttube_event_health(x_partyqueue_token:str=Header(default=''),x_partyqueue_device:str=Header(default='')):
- validate_smarttube_event(x_partyqueue_token,x_partyqueue_device);return {'ok':True,'protocol':1,'device_id':x_partyqueue_device,'version':'4.7.9'}
+ validate_smarttube_event(x_partyqueue_token,x_partyqueue_device);return {'ok':True,'protocol':1,'device_id':x_partyqueue_device,'version':'4.7.10'}
 @app.post('/api/smarttube/event')
 async def smarttube_event(b:SmartTubeEvent,x_partyqueue_token:str=Header(default=''),x_partyqueue_device:str=Header(default='')):
  device_id=(x_partyqueue_device or str(b.device.get('id') or '')).strip();validate_smarttube_event(x_partyqueue_token,device_id);body_device=str(b.device.get('id') or '').strip()
@@ -955,6 +980,15 @@ async def skip(b:Tv,x_admin_password:str=Header(default='')):
    row=c.execute("SELECT video_id FROM queue WHERE party_id=? AND target_tv=? AND status='playing'",(p['id'],lead)).fetchone()
   if not row:return {'ok':False,'reason':'nothing_playing'}
   try:await pqms_request('/api/skip',{'id':row['video_id']})
+  except httpx.HTTPStatusError as exc:
+   # If the MediaServer has already lost this playback, a host skip must still work.
+   try:status=await pqms_status()
+   except Exception:raise HTTPException(502,'MediaServer skip failed: '+str(exc))
+   if status.get('current') is not None or status.get('requested') is not None:
+    raise HTTPException(502,'MediaServer skip failed: '+str(exc))
+   debug_event('PQMS_SKIP_IDLE_RECOVERY',lead,video_id=row['video_id'])
+   await done(lead,'skipped','host_button_pqms')
+   return {'ok':True,'method':'pqms_idle_recovery','lead':lead}
   except Exception as exc:raise HTTPException(502,'MediaServer skip failed: '+str(exc))
   # Wait until the stream loop acknowledges skip before dispatching next.
   import httpx
@@ -1175,7 +1209,7 @@ async def playback_debug(limit:int=200,tv:Optional[str]=None,full:bool=False,x_a
  au(x_admin_password);limit=max(1,min(limit,500));events=list(diag)
  if tv:events=[x for x in events if x.get('tv')==tv]
  if not full:events=[x for x in events if x.get('kind') not in {'PROGRESS','QUEUE_WINDOW_READY','SYNC_FOLLOWER_PROGRESS'}]
- return {'version':'4.7.9','generated_at':datetime.now(ZoneInfo(settings.tz)).isoformat(timespec='seconds'),'devices':current_diag(),'smarttube_queues':await collect_smarttube_queues(),'events':events[-limit:]}
+ return {'version':'4.7.10','generated_at':datetime.now(ZoneInfo(settings.tz)).isoformat(timespec='seconds'),'devices':current_diag(),'smarttube_queues':await collect_smarttube_queues(),'events':events[-limit:]}
 
 @app.delete('/api/admin/playback-debug')
 async def playback_debug_clear(x_admin_password:str=Header(default='')):

@@ -1,3 +1,7 @@
+### 4.7.10
+- Recover orphaned MediaServer playback, retry missing requests, and allow host skip when server is already idle.
+- Roll back a queue item if the initial play request fails.
+
 ## 4.7.9
 - Dynamic backend version in Host/Guest, cache-busted frontend assets, per-video auth method display.
 
