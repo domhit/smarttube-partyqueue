@@ -1,39 +1,17 @@
 # Architektur
 
-## Übersicht
+Browser (Host/Gäste) kommunizieren mit PartyQueue (FastAPI, SQLite, WebSocket). PartyQueue ist die einzige Instanz für Partys, Wünsche, Votes, Queue-Reihenfolge, Titelwahl und Skip.
 
-SmartTube PartyQueue V4.5 steuert SmartTube primär über die REST API des PartyQueue-SmartTube-Forks.
+## MediaServer-Modus
 
-```text
-Browser (Gast / Host)
-        |
-        v
-PartyQueue (FastAPI + SQLite + WebSocket)
-        |
-        +-- SmartTube REST API :8090
-        |     Playback State, Play/Pause/Seek/Next, Queue
-        |
-        +-- SmartTube Event API (optional)
-        |     video_started, video_ended, user_skip, sponsorblock_skip
-        |
-        +-- ADB Bootstrap/Fallback
-              startet SmartTube nur, wenn die REST API nicht verfügbar ist
-```
+`pqms` ist ein virtueller Abspieler, kein SmartTube-TV. PartyQueue schickt vorbereitbare Videos über `POST /api/queue`, Prioritäten über `PUT /api/queue/order`, Start über `POST /api/play`, Skip über `POST /api/skip` und liest `/api/status`. Bis zu 20 Queue-Kandidaten werden vorbereitet; mindestens zwei bereite Grundplaylist-Titel werden nach Möglichkeit reserviert. Der MediaServer führt Download und Encoding parallel mit je einem Worker aus und liefert eine gemeinsame HLS-Live-Playlist. Clients können unabhängig verbinden, sind aber nicht frame-synchron.
 
-## Playback
+Beim Partyende/-wechsel fordert PartyQueue `POST /api/flush` an. Bei Fehler bleibt die Party unverändert. Die Wiedergabe- und VAAPI-Pipeline wird dadurch nicht umgestellt.
 
-- REST ist die laufende Status- und Steuerquelle.
-- PartyQueue hält in SmartTube `current + next + reserve` bereit.
-- Queue-Matching verwendet die Reihenfolge des REST-`items`-Arrays; das eingebettete `index`-Feld wird nach Mutationen nicht als alleinige Wahrheit verwendet.
-- Der aktuell laufende Titel wird niemals erneut als Prefetch-Kandidat angelegt.
-- SmartTube-Events verbessern Ende-/Skip-Erkennung, sind aber für den REST-Betrieb nicht erforderlich.
-- ADB ist kein normaler Playback-Transport mehr. Es dient nur zum Start/Recovery von SmartTube bei ausgefallener REST API.
+## SmartTube-Modus
 
-## MultiSync
-
-Der Standard-TV ist der Lead. Follower erhalten dasselbe logische Queue-Fenster und werden bei Video- oder Positionsabweichungen über die SmartTube REST API korrigiert. Nur der Lead darf Queue-/Historienentscheidungen auslösen.
+REST ist primärer Steuer- und Statuspfad. PartyQueue pflegt `current -> next -> reserve`, optionale SmartTube-Events melden Start/Ende/Skip; ADB dient ausschließlich Bootstrap/Recovery. Multi-TV-Sync steuert Lead und Follower über REST. Dieser Pfad wird nicht für `pqms` verwendet.
 
 ## Persistenz
 
-- `/app/data`: SQLite-Datenbank und Banner
-- `/root/.android`: persistente ADB-Schlüssel für Bootstrap/Fallback
+`./data` enthält SQLite und Banner, `./adb` die SmartTube-ADB-Schlüssel. MediaServer-Cache und YouTube-Cookies liegen getrennt auf CT108.

@@ -1,45 +1,17 @@
-# Konfigurationsreferenz
+# Konfiguration
 
-## Bootstrap-Konfiguration (.env)
+## PartyQueue (Docker)
 
-```text
-ADMIN_PASSWORD=change-me
-DATA_DIR=/app/data
-```
+`ADMIN_PASSWORD` vor dem Start setzen; `DATA_DIR=/app/data` und den persistenten Compose-Mount `./data:/app/data` beibehalten. YouTube API Key, Suchlimits, Queue-Regeln und SmartTube-Parameter werden unter **Host > Einstellungen** in SQLite verwaltet. Änderungen gelten zur Laufzeit.
 
-Alle Playback-, SmartTube-, YouTube- und TV-Einstellungen werden anschließend unter **Host -> Einstellungen** bzw. **Host -> TVs** gepflegt und in SQLite gespeichert.
+## MediaServer
 
-## TVs
+Unter **Host > MediaServer** `http://MEDIASERVER:8090` und den API-Schlüssel aus `/etc/partyqueue-media.env` eintragen. Alternativ initial `PQMS_URL` und `PQMS_API_TOKEN` als Umgebungsvariablen setzen. Der Schlüssel wird nicht in Statusantworten ausgegeben. Nur LAN; keine direkte Internetfreigabe von Port 8090.
 
-Pro Gerät werden gespeichert:
-- interne PartyQueue-ID
-- Anzeigename
-- Host/IP
-- SmartTube REST-Port (Standard `8090`)
-- REST-Benutzer und Passwort
-- Aktiv-/Standardstatus
+Die Cookie-Anzeige, Prüfung und Uploadfunktion stehen im MediaServer-Tab bereit. Cookies verbleiben auf CT108; anonyme Downloads werden bevorzugt, Cookie-Fallback erfolgt nur bei Anmelde-/Altersproblemen.
 
-REST ist der primäre Transport. Unter **TVs -> REST testen** lässt sich die Verbindung prüfen.
+## SmartTube
 
-## ADB Bootstrap/Fallback
+Unter **Host > TVs** pro Gerät ID, Host, REST-Port (typisch 8090), REST-Zugang und Aktivstatus eintragen. ADB benötigt `./adb:/root/.android` und ist nur Bootstrap/Fallback. SmartTube-Event-Token optional unter Einstellungen setzen; SmartTube sendet an `/api/smarttube/event` mit passender Geräte-ID.
 
-ADB wird nicht für den normalen Playback-Status verwendet. Es startet SmartTube bei einem REST-Ausfall und benötigt deshalb weiterhin das persistente Volume:
-
-```yaml
-- ./adb:/root/.android
-```
-
-Einstellungen: Bootstrap aktiv, ADB-Port, Grace-Zeit, Ready-Timeout, Cooldown und SmartTube-Paketname.
-
-## SmartTube Event API
-
-Optional kann SmartTube Ereignisse an PartyQueue pushen. Unter **Host -> Einstellungen** einen gemeinsamen **SmartTube Event Token** setzen. In SmartTube werden eingetragen:
-- PartyQueue-URL, z. B. `http://192.168.1.10:8787`
-- Device-ID exakt passend zur internen PartyQueue-TV-ID
-- derselbe Event-Token
-
-SmartTube verwendet `/api/smarttube/event` und `/api/smarttube/event/health`.
-
-## Queue Prefetch
-
-`queue_prefetch_interval` steuert den Abgleich von `next + reserve`. Das aktuell laufende Video wird nicht erneut als Kandidat verwendet. Nach Queue-Adds wartet PartyQueue kurz auf die aktualisierte SmartTube-Queue.
+Für HLS-Partys nur `pqms` verwenden und SmartTube-Multi-TV-Sync deaktivieren.

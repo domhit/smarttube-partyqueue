@@ -1,35 +1,9 @@
-# Queue Prefetch V4.5
+# Queue-Prefetch
 
-PartyQueue hält je aktivem Gerät bis zu drei SmartTube-Einträge bereit:
+## SmartTube
 
-```text
-current -> next -> reserve
-```
+REST-Queue: `current -> next -> reserve`. Die aktuelle Video-ID wird nicht erneut eingefügt; `items[]`-Reihenfolge ist maßgeblich. Queue-Priorität: Admin-Priorität, Wünsche vor Grundplaylist, Votes (falls aktiviert), Position und ID. Bei einem natürlichen Titelende wartet die REST-Recovery bis zu 20 Sekunden.
 
-Regeln:
-- `current` wird von SmartTube geliefert und nicht erneut per Queue-Add eingefügt.
-- `next` und `reserve` stammen aus der PartyQueue-Datenbank.
-- Das aktuell laufende Video wird bei der Kandidatenauswahl ausgeschlossen.
-- Nach `queue add` wartet PartyQueue bis zu 1,5 Sekunden auf die eventual consistency der SmartTube-Queue.
-- Für die Position innerhalb eines Queue-Snapshots gilt die Reihenfolge von `items[]`; `items[].index` kann unmittelbar nach Mutationen kurz veraltet sein.
-- Gültige Future-Items werden nur entfernt, wenn sie außerhalb des aktuellen Sollfensters liegen.
+## MediaServer
 
-Diagnoseereignisse: `QUEUE_PREFETCHED`, `QUEUE_ITEM_REMOVED`, `QUEUE_WINDOW_READY`, `QUEUE_PREFETCH_ERROR`.
-
-
-### Einheitliche Auswahl in V4.5
-
-Prefetch und tatsächlicher Titelstart verwenden dieselbe Sortierung:
-
-1. explizite Admin-Priorität,
-2. echte Wünsche vor Grundplaylist-Fallbacks,
-3. Votes bei aktivierter Vote-Sortierung,
-4. Queue-Position,
-5. Datenbank-ID.
-
-Dadurch kann ein bereits vorgeladener Grundplaylist-Titel einen später eingegangenen Wunsch nicht mehr beim tatsächlichen Titelwechsel überholen.
-
-
-#### Natural-End-Recovery in V4.5
-
-Nach `END_DETECTED` wartet PartyQueue bis zu 20 Sekunden darauf, dass SmartTube den vorbereiteten Folgetitel selbst aktiviert. Währenddessen bleiben Prefetch und Queue-Mutationen gesperrt. Bleibt SmartTube nach 20 Sekunden noch auf dem beendeten Titel, startet PartyQueue den bereits ausgewählten Folgetitel kontrolliert über REST und protokolliert `END_TRANSITION_REST_RECOVERY`.
+PartyQueue bereitet bis zu 20 unterschiedliche Kandidaten vor, priorisiert Wünsche und Admin-Umsortierungen und hält nach Möglichkeit zwei bereite Grundplaylist-Titel vor. `READY_PARTIAL` und `READY_FULL` gelten als startbereit. Eine kurze Playlist wird nicht künstlich mit Duplikaten aufgefüllt. Wiederholte Video-IDs werden nach Abschluss erneut vorbereitet. Der aktuelle Titel bleibt bei Queue-Umsortierungen unangetastet.

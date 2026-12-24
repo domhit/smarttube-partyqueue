@@ -1,53 +1,25 @@
 # Fehlerbehebung
 
-## Health
+## Version und Host-Oberfläche
 
-```bash
-curl http://127.0.0.1:8787/api/health
-```
+`GET /api/health` muss `4.7.11` melden. Wenn Login oder Buttons nicht reagieren: Browser-Konsole (F12) prüfen, Host-JavaScript und HTML zusammen aktualisieren und Cache hart neu laden. Die Dialogelemente müssen vor `host.js` im HTML stehen.
 
-Erwartet: `{"ok":true,"version":"4.5.1"}`.
+## MediaServer-Verbindung
 
-## REST API
+Im Host-MediaServer-Tab URL und Token prüfen. Auf CT108 `systemctl status partyqueue-media` und `journalctl -u partyqueue-media -n 100 --no-pager`; `GET http://MEDIASERVER:8090/api/health` muss `0.4.8` melden. Authentifizierte Schreibaufrufe benötigen `X-API-Key`.
 
-Unter **Host -> TVs -> REST testen** prüfen. Standardport des PartyQueue-SmartTube-Forks ist `8090`. Bei Fehlern Host/IP, Port, Benutzer, Passwort und die in SmartTube aktivierte REST API kontrollieren.
+## Partywechsel/Flush
 
-## Queue-Prefetch
+`PQMS_FLUSH_OK` bestätigt einen erfolgreichen Flush; `PQMS_FLUSH_FAILED` bedeutet, dass PartyQueue den Wechsel verweigert. Bei 503 des MediaServers zuerst aktive FFmpeg-/yt-dlp-Prozesse und Cachezugriff prüfen, nicht die Datenbank löschen.
 
-Relevante Diagnoseereignisse:
-- `QUEUE_PREFETCHED`
-- `QUEUE_ITEM_REMOVED`
-- `QUEUE_WINDOW_READY`
-- `QUEUE_PREFETCH_ERROR`
+## Playback/Prefetch
 
-Normal ist `current -> next -> reserve`. `current` darf nicht erneut per Queue-Add eingefügt werden.
+`PQMS_PLAY_FAILED`, `PQMS_ORPHAN_RECOVERY` und `PQMS_ORDER_SYNC_FAILED` im Debug beachten. Letzteres kann ein vorübergehender Verbindungsfehler sein; prüfen, ob der nächste Titel trotzdem gestartet wurde. Bei fehlenden Titeln `READY_FULL`, `READY_PARTIAL`, `UNAVAILABLE`, `AUTH_REQUIRED` und Cookie-Status kontrollieren.
 
-## SmartTube startet bei REST-Ausfall nicht
+## SmartTube
 
-ADB dient nur als Bootstrap/Fallback. Prüfen:
-- ADB-Debugging am TV
-- ADB-Port und Host/IP
-- persistentes `./adb:/root/.android`
-- korrektes SmartTube-Paket (Standard dieses Entwicklungsstands: `org.smarttube.beta`)
-- Ereignisse `SMARTTUBE_ADB_BOOTSTRAP`, `SMARTTUBE_ADB_VIDEO_START_OK`, `SMARTTUBE_REST_READY`
+Unter **Host > TVs** REST testen; ADB-Bootstrap und Event-Token nur bei SmartTube-Geräten prüfen. Die SmartTube-Queue soll `current -> next -> reserve` enthalten.
 
-## Events
+## Logs und Datenschutz
 
-Wenn SmartTube Events aktiviert sind, PartyQueue-URL, Device-ID und gemeinsamen Event-Token prüfen. Die Device-ID muss exakt der PartyQueue-TV-ID entsprechen.
-
-## Logs
-
-```bash
-docker compose logs --since=10m | grep PLAYBACK_DEBUG > playback-debug.log
-```
-
-Im Debug-Tab kann zusätzlich die Diagnose-JSON kopiert werden.
-
-
-## Gerät aus Party entfernt oder deaktiviert
-
-Ein nicht mehr freigegebenes Gerät wird aus Polling, Sync und Prefetch genommen. Erwartetes Diagnoseereignis: `DEVICE_MONITORING_STOPPED` mit `reason=not_allowed` oder `reason=disabled`. Ein deaktiviertes Gerät soll **keine** REST-Outage-/403-Schleife erzeugen.
-
-## Langsamer natürlicher Titelwechsel
-
-Nach `END_DETECTED` wartet PartyQueue bis zu 20 Sekunden auf den SmartTube-Übergang. Bleibt SmartTube auf dem beendeten Titel, erscheint `END_TRANSITION_REST_RECOVERY`; PartyQueue startet dann den bereits ausgewählten Folgetitel kontrolliert per REST.
+`docker compose logs --since=10m` und Host-Debug-JSON verwenden. Vor dem Teilen Tokens, Passwörter und private Adressen entfernen.
