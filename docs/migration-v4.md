@@ -1,12 +1,5 @@
-# Migration auf V4/V4.5
+# Migration und Bestandsschutz
 
-1. `data/partyqueue.db` sichern.
-2. Den aktuellen PartyQueue-SmartTube-Fork auf den Zielgeräten installieren.
-3. In SmartTube die REST API aktivieren und Port, Benutzer und Passwort festlegen.
-4. In PartyQueue unter **Host → TVs** dieselben REST-Zugangsdaten hinterlegen.
-5. Für jedes Gerät **REST testen** ausführen.
-6. `./adb:/root/.android` weiterhin persistent einbinden. ADB wird in V4.5 nur noch für SmartTube-Bootstrap/Recovery verwendet.
-7. Optional SmartTube Events konfigurieren: PartyQueue-URL, Device-ID und gemeinsamer Event-Token.
-8. Erst danach eine Testparty starten und im Debug-Tab Queue und Playback prüfen.
+Für bestehende SmartTube-Geräte bleiben REST-Zugangsdaten, Event-Token und persistentes `./adb` relevant. Der frühere `/api/playback/progress`-Endpunkt ist deaktiviert (HTTP 410).
 
-Die REST API ist der primäre Transport. `/api/playback/progress` aus älteren Home-Assistant-Ständen ist in V4 nicht mehr aktiv.
+Für MediaServer-Partys ab 4.7.11 zusätzlich MediaServer 0.4.8 mit `--host-controlled` bereitstellen, URL/Token im Host konfigurieren, Playlist **vor** Party-Erstellung wählen. Vor Upgrades `data/partyqueue.db` und CT108-Konfiguration sichern. Keine automatische Migration zu einem neuen eigenständigen Repository; SmartTube und MediaServer können im bestehenden Projekt weiterbetrieben werden.

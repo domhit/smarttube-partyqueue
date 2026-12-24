@@ -1,11 +1,12 @@
 const $=s=>document.querySelector(s);
-const HOST_TABS=['party','playlist','archive','tvs','settings','debug'];
+let msBusy=false;
+const HOST_TABS=['party','playlist','archive','tvs','settings','mediaserver','debug'];
 function activateTab(name,save=true){
  if(!HOST_TABS.includes(name))name='party';
  document.querySelectorAll('[data-tab]').forEach(button=>{const active=button.dataset.tab===name;button.classList.toggle('active',active);button.setAttribute('aria-selected',active?'true':'false')});
  document.querySelectorAll('[data-tab-page]').forEach(page=>page.classList.toggle('active',page.dataset.tabPage===name));
  if(save)localStorage.setItem('partyqueue_host_tab',name);if(name==='tvs')loadTvs();if(name==='settings')loadSettings();
- if(name==='debug'){loadDebug();debugLoop()}else{clearInterval(debugTimer);debugTimer=null}
+ if(name==='debug'){loadDebug();debugLoop()}else{clearInterval(debugTimer);debugTimer=null}if(name==='mediaserver')loadMediaStatus()
 }
 function initTabs(){document.querySelectorAll('[data-tab]').forEach(button=>button.onclick=()=>activateTab(button.dataset.tab));activateTab(localStorage.getItem('partyqueue_host_tab')||'party',false)}
 
@@ -34,7 +35,20 @@ function bindQueue(){document.querySelectorAll('[data-up]').forEach(b=>b.onclick
 function renderQuota(q){let used=+q.search_api_calls||0,limit=+q.limit||100,pct=Math.min(100,used/limit*100),cls=used>=q.hard_stop_at?'quota-danger':used>=q.warning_at?'quota-warning':'quota-ok';$('#quotaSummary').innerHTML=`<b class="${cls}">${used} / ${limit} Suchanfragen</b> · ${Math.max(0,limit-used)} geschätzt verfügbar`;$('#quotaBar').className=cls;$('#quotaBar').style.width=`${pct}%`;$('#quotaDetails').textContent=`Cache-Treffer: ${q.search_cache_hits||0} · Playlist-Aufrufe: ${q.playlist_api_calls||0} · Fehler: ${q.search_failures||0} · Reset: ${new Date(q.reset_at).toLocaleString('de-DE')}`}
 function localDate(v){if(!v)return '–';return new Date(String(v).replace(' ','T')+'Z').toLocaleString('de-DE',{dateStyle:'medium',timeStyle:'short'})}
 function archiveDuration(p){if(!p.started_at||!p.ended_at)return p.active?'läuft':'–';return longFmt((new Date(String(p.ended_at).replace(' ','T')+'Z')-new Date(String(p.started_at).replace(' ','T')+'Z'))/1000)}
-function openExport(id,fmt){window.open(`/api/party/${id}/export/${fmt}?password=${encodeURIComponent($('#pw').value)}`)}
+async function openExport(id,fmt){
+ try{
+  const response=await fetch(`/api/party/${encodeURIComponent(id)}/export/${encodeURIComponent(fmt)}`,{headers:{'x-admin-password':$('#pw').value}});
+  if(!response.ok)throw Error(`Export HTTP ${response.status}`);
+  const blob=await response.blob(),url=URL.createObjectURL(blob);
+  if(fmt==='html'){
+   const tab=window.open(url,'_blank','noopener');
+   if(!tab)toast('Popup blockiert: Bitte Popups erlauben');
+  }else{
+   const a=document.createElement('a');a.href=url;a.download=`party-recap-${id}.${fmt}`;document.body.append(a);a.click();a.remove();
+  }
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+ }catch(e){toast(e.message)}
+}
 let archiveItems=[];
 async function loadArchive(){try{archiveItems=await api('/api/admin/parties');renderArchive()}catch(e){toast(e.message)}}
 function archiveSearchText(p){return [p.name,p.started_at,p.ended_at,p.top_requester,p.top_artist,p.top_voted_title,p.top_hype_title].join(' ').toLowerCase()}
@@ -51,8 +65,30 @@ async function deleteArchivedParty(id,name){
  try{await api(`/api/admin/parties/${id}`,{method:'DELETE'});toast('Archivierte Party gelöscht',true);await loadArchive()}catch(e){toast(e.message)}
 }
 function renderInactive(s){partyId=null;$('#noParty').textContent='Derzeit läuft keine Party.';$('#noParty').className='banner open';$('#partyForm').className='hidden';$('#cloneParty').disabled=true;$('#closeParty').disabled=true;$('#current').textContent='Noch nichts';$('#queue').textContent='Queue leer';$('#history').textContent='Kein aktiver Verlauf'}
-function draw(s){st=s;progressStamp=Date.now();renderQuota(s.quota||{});if(!s.party){renderInactive(s);return}$('#noParty').className='hidden';$('#partyForm').className='';$('#cloneParty').disabled=false;$('#closeParty').disabled=false;if(partyId!==s.party.id||!dirty)fillParty(s);$('#lock').textContent=s.party.queue_locked?'🔒 Wünsche gesperrt':'🔓 Wünsche erlaubt';$('#lock').className='banner '+(s.party.queue_locked?'locked':'open');$('#toggleLock').textContent=s.party.queue_locked?'Entsperren':'Sperren';let old=$('#tv').value||s.party.default_tv;$('#tv').innerHTML=s.devices.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('');$('#tv').value=s.devices.some(x=>x.id===old)?old:s.party.default_tv;let tv=$('#tv').value,c=s.current[tv],p=s.playback[tv];$('#current').innerHTML=c?`<div class="queue-item"><img src="${c.thumbnail}"><div><b>${esc(c.title)}</b><div class="muted">${esc(c.channel)}</div></div></div>${progressHtml(c,p)}`:'Noch nichts';let q=s.queue.filter(x=>x.target_tv===tv);$('#queue').innerHTML=q.length?q.map((x,i)=>`<div class="queue-item queue-sort-row" draggable="true" data-queue-id="${x.id}"><span class="drag-handle" title="Ziehen">☰</span><img src="${x.thumbnail}"><div><b>${i+1}. ${esc(x.title)}</b><div class="muted">${esc(x.requested_by)} · ▲${x.votes}</div></div><div class="queue-actions"><button class="secondary" data-up="${i}">↑</button><button class="secondary" data-down="${i}">↓</button><button data-next="${x.id}">▶ Als Nächstes</button><button class="danger" data-qdel="${x.id}">✕</button></div></div>`).join(''):'Queue leer';bindQueue();let prev=editorId;$('#editPlaylist').innerHTML=options(s.playlists);editorId=s.playlists.some(x=>x.id==prev)?prev:(s.party.playlist_id||s.playlists[0]?.id);$('#editPlaylist').value=editorId;if(prev!==editorId)loadEditor();else{$('#targetPlaylist').innerHTML=options(s.playlists,editorId);let pl=s.playlists.find(x=>x.id==editorId);if(pl&&pl.item_count!==editorItems.length)loadEditor()}$('#history').innerHTML=s.history.map(x=>`<div class="queue-item"><img src="${x.thumbnail}"><div><b>${esc(x.title)}</b><div class="muted">${esc(x.requested_by)}</div></div><button data-hist="${x.id}">⭐ In bearbeitete Playlist</button></div>`).join('');document.querySelectorAll('[data-hist]').forEach(b=>b.onclick=()=>api('/api/admin/playlists/item',{method:'POST',body:J({playlist_id:+editorId,history_id:+b.dataset.hist})}).then(loadEditor).catch(e=>toast(e.message)))}
-async function createParty(clone){let name=prompt(clone?'Name der geklonten Party':'Name der neuen Party');if(!name)return;if(st?.party&&!confirm(`Die laufende Party „${st.party.name}“ wird beendet. Offene Wünsche werden verworfen. Fortfahren?`))return;try{await api('/api/admin/parties',{method:'POST',body:J({name,clone_current:clone})});partyId=null;dirty=false;toast(clone?'Party geklont und gestartet':'Neue Party gestartet',true);loadArchive()}catch(e){toast(e.message)}}
+function updatePlaylistEditor(s){let prev=editorId;$('#editPlaylist').innerHTML=options(s.playlists);editorId=s.playlists.some(x=>x.id==prev)?prev:(s.party?.playlist_id||s.playlists[0]?.id||null);$('#editPlaylist').value=editorId||'';$('#targetPlaylist').innerHTML=options(s.playlists,editorId);if(editorId&&(prev!==editorId||s.playlists.find(x=>x.id==editorId)?.item_count!==editorItems.length))loadEditor();else if(!editorId){editorItems=[];renderPlaylistItems()}}
+function draw(s){st=s;progressStamp=Date.now();renderQuota(s.quota||{});updatePlaylistEditor(s);if(!s.party){renderInactive(s);return}$('#noParty').className='hidden';$('#partyForm').className='';$('#cloneParty').disabled=false;$('#closeParty').disabled=false;if(partyId!==s.party.id||!dirty)fillParty(s);$('#lock').textContent=s.party.queue_locked?'🔒 Wünsche gesperrt':'🔓 Wünsche erlaubt';$('#lock').className='banner '+(s.party.queue_locked?'locked':'open');$('#toggleLock').textContent=s.party.queue_locked?'Entsperren':'Sperren';let old=$('#tv').value||s.party.default_tv;$('#tv').innerHTML=s.devices.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('');$('#tv').value=s.devices.some(x=>x.id===old)?old:s.party.default_tv;let tv=$('#tv').value,c=s.current[tv],p=s.playback[tv];$('#current').innerHTML=c?`<div class="queue-item"><img src="${c.thumbnail}"><div><b>${esc(c.title)}</b><div class="muted">${esc(c.channel)}</div></div></div>${progressHtml(c,p)}`:'Noch nichts';let q=s.queue.filter(x=>x.target_tv===tv);$('#queue').innerHTML=q.length?q.map((x,i)=>`<div class="queue-item queue-sort-row" draggable="true" data-queue-id="${x.id}"><span class="drag-handle" title="Ziehen">☰</span><img src="${x.thumbnail}"><div><b>${i+1}. ${esc(x.title)}</b><div class="muted">${esc(x.requested_by)} · ▲${x.votes}</div></div><div class="queue-actions"><button class="secondary" data-up="${i}">↑</button><button class="secondary" data-down="${i}">↓</button><button data-next="${x.id}">▶ Als Nächstes</button><button class="danger" data-qdel="${x.id}">✕</button></div></div>`).join(''):'Queue leer';bindQueue();$('#history').innerHTML=s.history.map(x=>`<div class="queue-item"><img src="${x.thumbnail}"><div><b>${esc(x.title)}</b><div class="muted">${esc(x.requested_by)}</div></div><button data-hist="${x.id}">⭐ In bearbeitete Playlist</button></div>`).join('');document.querySelectorAll('[data-hist]').forEach(b=>b.onclick=()=>api('/api/admin/playlists/item',{method:'POST',body:J({playlist_id:+editorId,history_id:+b.dataset.hist})}).then(loadEditor).catch(e=>toast(e.message)))}
+async function createParty(clone){
+ if(!clone){
+  const dlg=$('#createPartyDialog'),sel=$('#createPartyPlaylist');
+  sel.innerHTML=options(st?.playlists||[]);
+  sel.value=String(st?.party?.playlist_id||st?.playlists?.[0]?.id||'');
+  $('#createPartyName').value='';
+  if(!sel.value){toast('Bitte zuerst eine Grundplaylist erstellen');return}
+  dlg.showModal();$('#createPartyName').focus();return;
+ }
+ let name=prompt('Name der geklonten Party');if(!name)return;
+ if(st?.party&&!confirm(`Die laufende Party „${st.party.name}“ wird beendet. Fortfahren?`))return;
+ try{await api('/api/admin/parties',{method:'POST',body:J({name,clone_current:true})});partyId=null;dirty=false;toast('Party geklont und gestartet',true);loadArchive()}catch(e){toast(e.message)}
+}
+$('#createPartyCancel').onclick=()=>$('#createPartyDialog').close();
+$('#createPartyForm').addEventListener('submit',async e=>{
+ e.preventDefault();const name=$('#createPartyName').value.trim(),playlist_id=Number($('#createPartyPlaylist').value);
+ if(!name||!Number.isInteger(playlist_id)||!st.playlists.some(x=>x.id===playlist_id)){toast('Name und Grundplaylist erforderlich');return}
+ if(st?.party&&!confirm(`Die laufende Party „${st.party.name}“ wird beendet. Fortfahren?`))return;
+ const btn=$('#createPartyConfirm');btn.disabled=true;
+ try{await api('/api/admin/parties',{method:'POST',body:J({name,playlist_id})});$('#createPartyDialog').close();partyId=null;dirty=false;toast('Neue Party gestartet',true);loadArchive()}
+ catch(err){toast(err.message)}finally{btn.disabled=false}
+});
 $('#newParty').onclick=()=>createParty(false);$('#cloneParty').onclick=()=>createParty(true);$('#closeParty').onclick=async()=>{if(!st?.party)return;if(!confirm(`Party „${st.party.name}“ wirklich abschließen? Offene Wünsche werden als cancelled archiviert.`))return;try{await api('/api/admin/party/close',{method:'POST'});partyId=null;toast('Party abgeschlossen',true);loadArchive()}catch(e){toast(e.message)}};
 $('#login').onclick=()=>api('/api/admin/login',{method:'POST',body:J({password:$('#pw').value})}).then(()=>{sessionStorage.pw=$('#pw').value;$('#panel').className='';loadArchive();async function bannerApi(method,file=null){let headers={'x-admin-password':$('#pw').value},body;if(file){body=new FormData();body.append('banner',file)}let r=await fetch('/api/admin/party/banner',{method,headers,body}),j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.detail||'Fehler');return j}
 $('#uploadPartyBanner').onclick=async()=>{let file=$('#partyBanner').files[0];if(!file)return toast('Bitte zuerst ein Banner auswählen');try{await bannerApi('POST',file);$('#partyBanner').value='';toast('Partybanner gespeichert',true)}catch(e){toast(e.message)}};$('#deletePartyBanner').onclick=async()=>{if(!confirm('Partybanner löschen?'))return;try{await bannerApi('DELETE');toast('Partybanner gelöscht',true)}catch(e){toast(e.message)}};
@@ -150,3 +186,75 @@ $('#saveSettings').onclick=async()=>{let values={};document.querySelectorAll('[d
 
 initTabs();
 let ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`);ws.onmessage=e=>draw(JSON.parse(e.data));ws.onopen=()=>ws.send('hi');
+
+// MediaServer configuration and read-only telemetry. Token is never returned by API.
+(async function(){
+ const url=document.getElementById('pqmsUrl'),token=document.getElementById('pqmsToken'),save=document.getElementById('pqmsSave'),info=document.getElementById('pqmsInfo'),telemetry=document.getElementById('pqmsTelemetry');
+ if(!url)return;
+ const password=()=>document.getElementById('pw').value||sessionStorage.pw||'';
+ async function request(method,body){const r=await fetch('/api/admin/mediaserver',{method,headers:{'Content-Type':'application/json','x-admin-password':password()},body:body?JSON.stringify(body):undefined});if(!r.ok)throw Error('HTTP '+r.status);return r.json()}
+ try{const cfg=await request('GET');url.value=cfg.url||'';info.textContent=cfg.token_set?'API-Schlüssel gespeichert':''}catch(e){info.textContent='Konfiguration: '+e.message}
+ save.addEventListener('click',async()=>{try{const cfg=await request('PUT',{url:url.value,token:token.value||null});token.value='';info.textContent='Gespeichert. Stream: '+cfg.stream_url}catch(e){info.textContent='Speichern fehlgeschlagen: '+e.message}});
+ async function refresh(){try{if(document.getElementById('panel').classList.contains('hidden'))return;const r=await fetch('/api/state');if(!r.ok)return;const state=await r.json(),m=state.mediaserver;if(!m){telemetry.textContent='MediaServer nicht verbunden';return}const pos=Number(m.play_position_seconds||0),dur=Number(m.play_duration_seconds||0),items=Object.values(m.items||{});telemetry.textContent='Wiedergabe: '+Math.floor(pos/60)+':'+String(Math.floor(pos%60)).padStart(2,'0')+' / '+Math.floor(dur/60)+':'+String(Math.floor(dur%60)).padStart(2,'0')+' | Vorbereitet: '+items.filter(x=>['READY_PARTIAL','READY_FULL'].includes(x.state)).length+' | '+items.map(x=>x.state).filter(Boolean).slice(0,8).join(', ')}catch(e){}}setInterval(refresh,3000);refresh();
+})();
+
+// Authenticated, read-only MediaServer dashboard.
+async function loadMediaStatus(){
+ const rows=$('#msRows'),summary=$('#msSummary');if(!rows||msBusy)return;
+ msBusy=true;
+ try{
+  const m=await api('/api/admin/mediaserver/status');
+  const items=Object.entries(m.items||{});
+  const current=m.current||'';
+  const priority={PLAYING:0,READY_PARTIAL:1,READY_FULL:2,PREPARING:3,DOWNLOADING:4,RESOLVING:5,PENDING:6,QUEUED:7,FAILED:8,AUTH_REQUIRED:9,UNAVAILABLE:10,PLAYED:11,SKIPPED:12,EVICTED:13};
+  items.sort((a,b)=>(priority[a[1].state]??20)-(priority[b[1].state]??20)||a[0].localeCompare(b[0]));
+  const fmtSec=n=>{const v=Number(n);return Number.isFinite(v)&&v>0?fmt(v):'–'};
+  rows.innerHTML=items.map(([id,x])=>`<tr class="${id===current?'ms-current':''}"><td><b>${esc(x.title||id)}</b><small>${esc(id)}</small></td><td>${esc(x.state||'–')}<small>${esc(({ANONYMOUS:'Anonym',COOKIE_FALLBACK:'Cookie-Fallback',PENDING:''})[x.auth_method]||'')}</small></td><td>${fmtSec(x.prepared_seconds)}</td><td>${fmtSec(x.duration_seconds)}</td><td>${Number(x.segments)||0}</td><td title="${esc(x.error||'')}">${esc((x.error||'').slice(0,180))}</td></tr>`).join('')||'<tr><td colspan="6">Keine Einträge</td></tr>';
+  const used=Number(m.cache?.used_bytes)||0,limit=Number(m.cache?.limit_bytes)||0;
+  summary.textContent=`${m.version||'–'} · Aktuell: ${current||'kein Titel'} · ${items.length} Einträge · Cache ${(used/1048576).toFixed(0)} / ${(limit/1048576).toFixed(0)} MiB · Wiedergabe ${fmtSec(m.play_position_seconds)} / ${fmtSec(m.play_duration_seconds)}`;
+ }catch(e){summary.textContent='Status nicht verfügbar: '+e.message}
+ finally{msBusy=false}
+}
+$('#msRefresh')?.addEventListener('click',loadMediaStatus);
+setInterval(()=>{if(document.querySelector('[data-tab-page="mediaserver"]')?.classList.contains('active'))loadMediaStatus()},3000);
+
+// Cookie management: refresh at most every 30 seconds; warn even outside MediaServer tab.
+let lastCookiePoll=0;
+async function loadCookieStatus(force=false){
+ if(!force && Date.now()-lastCookiePoll<30000)return;
+ lastCookiePoll=Date.now();
+ const label=$('#msCookieStatus');
+ try{
+  const c=await api('api/admin/mediaserver/cookies/status');
+  if(label)label.textContent=`Cookie-Status: ${c.state} · ${c.message} · letzte Prüfung: ${c.checked_at?new Date(c.checked_at*1000).toLocaleString():'–'}`;
+  let banner=$('#msCookieWarning');
+  if(!banner){banner=document.createElement('div');banner.id='msCookieWarning';banner.setAttribute('role','alert');banner.style.cssText='background:#7f2525;color:white;padding:10px;border-radius:8px;margin:8px';document.body.prepend(banner)}
+  banner.hidden=!['INVALID','MISSING'].includes(c.state);
+  if(!banner.hidden)banner.textContent='MediaServer: YouTube-Cookies prüfen! '+c.message;
+ }catch(e){if(label)label.textContent='Cookie-Status nicht verfügbar: '+e.message}
+}
+$('#msCookieCheck')?.addEventListener('click',async()=>{
+ try{await api('api/admin/mediaserver/cookies/check',{method:'POST'});lastCookiePoll=0;await loadCookieStatus(true)}catch(e){alert(e.message)}
+});
+$('#msCookieUpload')?.addEventListener('click',async()=>{
+ const f=$('#msCookieFile')?.files?.[0];if(!f)return alert('Bitte cookies.txt auswählen');
+ if(f.size>1048576)return alert('Datei zu groß (maximal 1 MiB)');
+ try{
+  const body=await f.arrayBuffer();
+  await api('api/admin/mediaserver/cookies/upload',{method:'POST',body:new Uint8Array(body),headers:{'Content-Type':'text/plain'}});
+  lastCookiePoll=0;await loadCookieStatus(true);
+ }catch(e){alert(e.message)}
+});
+setInterval(()=>loadCookieStatus(),30000);
+setTimeout(()=>loadCookieStatus(true),2000);
+
+// Always display the backend version; ignore stale HTTP cache entries.
+(async function syncFrontendVersion(){
+ try{
+  const r=await fetch('/api/health',{cache:'no-store'});
+  if(!r.ok)return;
+  const info=await r.json();
+  const heading=document.querySelector('h1');
+  if(heading && info.version)heading.textContent=heading.textContent.replace(/V(?:\d+\.\d+\.\d+|…)/i,'V'+info.version);
+ }catch(e){console.warn('Version konnte nicht geladen werden')}
+})();

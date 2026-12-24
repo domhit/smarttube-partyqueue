@@ -1,3 +1,38 @@
+# 4.7.11
+
+- Authenticated MediaServer flush before party close or replacement; fail closed on errors.
+- Playlist editor initialized without active party.
+- New party dialog selects base playlist before creation.
+- Failed /api/play rolls back playing row to queued.
+
+### 4.7.10
+- Recover orphaned MediaServer playback, retry missing requests, and allow host skip when server is already idle.
+- Roll back a queue item if the initial play request fails.
+
+## 4.7.9
+- Dynamic backend version in Host/Guest, cache-busted frontend assets, per-video auth method display.
+
+## 4.7.8
+- MediaServer cookie health warning, manual check and upload in Host UI.
+
+#### v4.7.7 (develop)
+- Prevent infinite prefetch loops with short or exhausted base playlists; select distinct available titles without retrying.
+- Keep v4.7.6 SQLite connection and recap export security fixes.
+
+### v4.7.5 (develop)
+- Resubmit PLAYED/SKIPPED/EVICTED titles for repeated base-playlist playback.
+- Authenticated MediaServer tab with 3-second refresh, sortable-by-state table and cache/playback overview.
+- Treat transient order-sync 400 as a retryable race on next prefetch cycle.
+
+### 4.7.0 (develop)
+- MediaServer runtime configuration, readiness scheduling, 20-title prefetch and progress telemetry.
+
+## 4.6.0 (develop)
+- Virtual `pqms` playback target for MediaServer parties, separate from SmartTube devices.
+- MediaServer-controlled completion, host-authoritative skip, and early preparation of two queue candidates.
+- Existing SmartTube operation remains selectable.
+- Known limitations: restart recovery and repeated video IDs require further testing.
+
 ### Changelog
 
 Alle wesentlichen Änderungen an SmartTube PartyQueue werden hier dokumentiert. Das Format orientiert sich an Keep a Changelog und Semantic Versioning.

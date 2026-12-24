@@ -1,32 +1,7 @@
 # GitHub Container Registry
 
-Der Workflow `.github/workflows/ghcr.yml` testet und baut Images für `linux/amd64` und `linux/arm64` und veröffentlicht sie unter `ghcr.io/domhit/smarttube-partyqueue`.
+PartyQueue verwendet `ghcr.io/domhit/smarttube-partyqueue`. `develop` erzeugt Entwicklungsimages; Release-Tags `v4.7.11` erzeugen unter anderem `4.7.11` und den Git-Tag-Image-Tag. `docker-compose.ghcr.yml` referenziert den stabilen Versionstag `4.7.11`.
 
-## Entwicklungsimages
+Vor dem Tag: CI (Python-/JS-Syntax, pytest, Docker-Build) prüfen. Anschließend `git tag -a v4.7.11 -m "PartyQueue 4.7.11 stable"` und `git push origin v4.7.11` im `main`-Branch. Der Workflow baut `linux/amd64` und `linux/arm64` und veröffentlicht Provenance/SBOM.
 
-Pushes auf `develop` oder `develop-v*` erzeugen den jeweiligen Branch-Tag sowie einen `sha-*`-Tag. Der aktuell verwendete Entwicklungsbranch ist `develop`.
-
-```bash
-docker pull ghcr.io/domhit/smarttube-partyqueue:develop
-```
-
-## Release Candidate
-
-Der V4.5 Stable Release wird mit folgendem Git-Tag veröffentlicht:
-
-```bash
-git tag -a v4.5.1 -m "SmartTube PartyQueue v4.5.1"
-git push origin v4.5.1
-```
-
-Danach ist das versionierte Image verfügbar als:
-
-```bash
-docker pull ghcr.io/domhit/smarttube-partyqueue:4.5.1
-```
-
-`docker-compose.ghcr.yml` ist für den RC bewusst auf `4.5.1` festgesetzt. Erst der finale, nach `main` gemergte `v4.5.1`-Release soll als stabiler Produktionsstand dokumentiert werden.
-
-## CI-Prüfungen vor Veröffentlichung
-
-Der GHCR-Workflow hängt vom wiederverwendbaren Testworkflow ab. Vor dem Image-Build laufen Python-Syntax, JavaScript-Syntax, `pytest` und ein Docker-Smoke-Build. Das veröffentlichte Image erhält außerdem Provenance-/SBOM-Metadaten.
+Nicht versehentlich `develop` als produktives Image einsetzen. GHCR-Zugriff/Package-Sichtbarkeit hängen von den Repository-Einstellungen ab.

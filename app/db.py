@@ -5,11 +5,24 @@ from .config import settings
 DB=Path(settings.data_dir)/'partyqueue.db'
 @contextmanager
 def conn():
- DB.parent.mkdir(parents=True,exist_ok=True);c=sqlite3.connect(DB);c.row_factory=sqlite3.Row;c.execute('PRAGMA journal_mode=WAL');c.execute('PRAGMA foreign_keys=ON')
- try:yield c;c.commit()
- finally:c.close()
+ DB.parent.mkdir(parents=True,exist_ok=True)
+ c=sqlite3.connect(DB,timeout=10)
+ try:
+  c.row_factory=sqlite3.Row
+  c.execute('PRAGMA busy_timeout=10000')
+  c.execute('PRAGMA foreign_keys=ON')
+  yield c
+  c.commit()
+ except BaseException:
+  c.rollback()
+  raise
+ finally:
+  c.close()
 def col(c,t,n):return any(r['name']==n for r in c.execute(f'PRAGMA table_info({t})'))
 def init_db():
+ DB.parent.mkdir(parents=True,exist_ok=True)
+ with sqlite3.connect(DB,timeout=10) as setup:
+  setup.execute('PRAGMA journal_mode=WAL')
  with conn() as c:
   c.executescript("""
   CREATE TABLE IF NOT EXISTS queue(id INTEGER PRIMARY KEY AUTOINCREMENT,video_id TEXT NOT NULL,title TEXT NOT NULL,channel TEXT DEFAULT '',thumbnail TEXT DEFAULT '',duration_seconds INTEGER DEFAULT 0,requested_by TEXT DEFAULT 'Gast',guest_id TEXT DEFAULT '',target_tv TEXT NOT NULL,position INTEGER NOT NULL,source TEXT DEFAULT 'request',status TEXT DEFAULT 'queued',party_id INTEGER,playlist_id INTEGER,votes INTEGER DEFAULT 0,admin_priority INTEGER DEFAULT 0,created_at TEXT DEFAULT CURRENT_TIMESTAMP,started_at TEXT,finished_at TEXT);
@@ -43,4 +56,8 @@ def init_db():
   c.execute('CREATE INDEX IF NOT EXISTS idx_queue_party_status ON queue(party_id,status)')
   if col(c,'base_play_history','base_item_id'):
    hp=col(c,'base_play_history','party_id');c.execute('CREATE TABLE IF NOT EXISTS base_play_history_new(id INTEGER PRIMARY KEY AUTOINCREMENT,target_tv TEXT NOT NULL,playlist_item_id INTEGER NOT NULL,party_id INTEGER,played_at TEXT DEFAULT CURRENT_TIMESTAMP)');pe='party_id' if hp else 'NULL';c.execute(f'INSERT OR IGNORE INTO base_play_history_new(id,target_tv,playlist_item_id,party_id,played_at) SELECT id,target_tv,base_item_id,{pe},played_at FROM base_play_history');c.execute('DROP TABLE base_play_history');c.execute('ALTER TABLE base_play_history_new RENAME TO base_play_history')
-  if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='base_playlist'").fetchone():c.execute("INSERT OR IGNORE INTO playlist_items(playlist_id,video_id,title,channel,thumbnail,duration_seconds,enabled,position,added_from) SELECT 1,video_id,title,channel,thumbnail,duration_seconds,enabled,position,added_from FROM base_playlist")
+  migrated=c.execute("SELECT value FROM settings_store WHERE key='migration_base_playlist_v476'").fetchone()
+  if not migrated:
+   if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='base_playlist'").fetchone():
+    c.execute("INSERT OR IGNORE INTO playlist_items(playlist_id,video_id,title,channel,thumbnail,duration_seconds,enabled,position,added_from) SELECT 1,video_id,title,channel,thumbnail,duration_seconds,enabled,position,added_from FROM base_playlist")
+   c.execute("INSERT INTO settings_store(key,value) VALUES('migration_base_playlist_v476','done')")

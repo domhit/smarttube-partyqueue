@@ -1,21 +1,14 @@
 # Sicherheit
 
-## Unterstützte Versionen
+## Unterstützter Stand
 
-| Version | Sicherheitsupdates |
-|---|---|
-| 4.5.x | Ja, aktuelle stabile Version |
-| 4.4.x | Nur kritische Korrekturen |
-| < 4.4 | Nein |
+Aktueller stabiler Release: **4.7.11**. Ältere 4.x-Versionen sind historische Stände; Sicherheitskorrekturen sind nicht garantiert.
 
-## Sicherheitsproblem melden
+## Betrieb
 
-Sicherheitsprobleme nicht als öffentliches Issue veröffentlichen. GitHub Private Vulnerability Reporting verwenden, sofern aktiviert, oder den Maintainer privat kontaktieren.
+- `ADMIN_PASSWORD` setzen, Host nicht ungeschützt öffentlich anbieten.
+- YouTube-API-Schlüssel, SmartTube-REST-Zugänge, Event-Token und MediaServer-API-Token geheim halten.
+- Datenbank und `./adb` sichern; Secrets nicht in Git oder Diagnoseexporte aufnehmen.
+- MediaServer-HLS/Status sind im LAN lesbar; bei externem Zugriff Reverse Proxy mit TLS, Authentifizierung und Zugriffsbeschränkung verwenden.
 
-## Betriebshinweise
-
-- `ADMIN_PASSWORD` vor dem ersten Start ändern.
-- YouTube API Key, REST-Passwörter, SmartTube Event Token und ADB-Schlüssel geheim halten.
-- Hostoberfläche nicht ungeschützt öffentlich bereitstellen.
-- Bei externem Zugriff HTTPS und Zugriffsbeschränkungen am Reverse Proxy verwenden.
-- `/app/data` und `/root/.android` sichern.
+Sicherheitslücken privat an den Maintainer melden, vorzugsweise über GitHub Private Vulnerability Reporting, falls aktiviert.

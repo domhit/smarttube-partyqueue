@@ -1,34 +1,29 @@
-# SmartTube PartyQueue V4.5.1
+# SmartTube PartyQueue 4.7.11
 
-Self-hosted Party-Musikqueue für SmartTube mit Gastoberfläche, Hostverwaltung, Playlists, Archiv/Recap und Multi-TV-Sync.
+Self-hosted Party-Jukebox mit FastAPI, SQLite, Host-/Gast-Weboberfläche, Playlists, Wünschen, Voting, Archiv und Recaps. Zwei Wiedergabewege bleiben verfügbar:
 
-**V4.5.1** ist der aktuelle stabile Stand des hardwaregetesteten REST-first-Playbackpfads. Getestet wurden natürliche Queue-Übergänge, SmartTube Events, SponsorBlock, Wunschpriorisierung, Multi-TV-Sync, Late Join, deaktivierte Geräte und REST-Recovery auf Android-TV-/Fire-TV-Geräten.
+- **MediaServer (HLS):** virtueller Abspieler `pqms`, PartyQueue entscheidet über Reihenfolge, Start und Skip. MediaServer 0.4.8 lädt und encodiert mit yt-dlp/FFmpeg, liefert einen gemeinsamen HLS-Stream an VLC/Browser. Clients sind nicht bildgenau synchron.
+- **SmartTube:** REST-first mit Queue-Prefetch, optionalen Events und ADB-Bootstrap; Multi-TV-Synchronisierung ist nur für SmartTube-Geräte vorgesehen.
 
-## Playback in V4.5
+## Schnellstart
 
-PartyQueue steuert SmartTube primär über die REST API des PartyQueue-SmartTube-Forks (Standardport `8090`). Der nächste Titel und eine Reserve werden direkt in SmartTube vorbereitet:
+1. `.env` anhand der vorhandenen Umgebung konfigurieren, mindestens `ADMIN_PASSWORD` und den YouTube-API-Schlüssel. Geheimnisse nicht committen.
+2. `docker compose up -d --build` ausführen; Host unter `http://SERVER:8787/host`, Gäste unter `http://SERVER:8787/`.
+3. Unter **Host > MediaServer** LAN-URL und API-Schlüssel des MediaServers hinterlegen. `pqms` erscheint dann als virtueller Abspieler.
+4. Playlists lassen sich auch ohne aktive Party bearbeiten. Beim Erstellen einer Party zuerst die Grundplaylist auswählen.
+5. Für eine HLS-Party `pqms` als einzigen Abspieler wählen und SmartTube-Sync deaktivieren. Stream: `http://MEDIASERVER:8090/live.m3u8`.
 
-```text
-current -> next -> reserve
-```
+## Party-Lebenszyklus
 
-SmartTube kann dadurch natürliche Titelübergänge selbst ausführen. PartyQueue überwacht Playback und Queue per REST, übernimmt geplante Übergänge und korrigiert Abweichungen. Die optionale SmartTube Event API liefert zusätzliche eindeutige Ereignisse wie `video_ended`, `user_skip` und `sponsorblock_skip`.
+Beim Beenden oder Ersetzen einer Party fordert PartyQueue den authentifizierten `/api/flush` des MediaServers an und wartet auf dessen Bestätigung. Dieser stoppt Wiedergabe, Downloads und Encodings und leert den Session-Cache. Bei fehlgeschlagenem Flush wird der Partywechsel abgelehnt. Cookies und Konfiguration bleiben erhalten. Ein fehlgeschlagener `/api/play` hinterlässt keinen laufenden Queue-Eintrag.
 
-ADB bleibt als Bootstrap/Fallback erhalten, falls SmartTube oder seine REST API nicht erreichbar ist. Ein persistentes `./adb:/root/.android`-Volume ist deshalb weiterhin empfohlen.
+## Getesteter Stand
 
-## Empfohlene SmartTube-Einstellungen
+4.7.11 / 0.4.8: Partywechsel, Flush während Download/Encoding, Playlist-Auswahl und automatische Titelwechsel wurden auf der Nutzerhardware getestet; anschließend 12 Stunden unbeaufsichtigter bzw. wechselnder Mehrclient-Betrieb mit bis zu vier Clients. Einzelne temporäre Order-Sync-Netzwerkfehler wurden beobachtet, ohne Wiedergabestillstand. Kein Nachweis bildgenauer Client-Synchronität.
 
-Auf allen PartyQueue-Geräten möglichst identisch:
-- Hintergrundwiedergabe/PiP passend zum Gerät aktivieren
-- Videos fortlaufend abspielen
-- Pause nach jedem Video: aus
-- Stop nach jedem Video: aus
-- REST API aktivieren und Zugangsdaten in PartyQueue unter **Host -> TVs** spiegeln
+## Entwicklung und Betrieb
 
-Decoder-, HDR-, Codec- und Audioeinstellungen dürfen gerätespezifisch bleiben.
-
-## Entwicklung
-
-- `main`: stabile Releases
-- `develop` / `develop-v*`: laufende Entwicklung
-- Tests: `pytest -q`, Python-/JavaScript-Syntax und Docker-Smoke-Build via GitHub Actions
+- `main`: stabiler Release, `develop`: Entwicklung. Tests: `python -m pytest -q`, `python -m py_compile app/*.py`, `node --check app/static/host.js`.
+- Datenbank/Banner unter `./data`, SmartTube-ADB-Schlüssel unter `./adb` persistent sichern.
+- Details: [Architektur](docs/architecture.md), [Konfiguration](docs/configuration.md), [MediaServer-Anbindung](docs/mediaserver-integration.md), [Fehlerbehebung](docs/troubleshooting.md), [Container-Images](docs/ghcr.md).
+- Der bestehende SmartTube-Pfad bleibt absichtlich erhalten; eine unabhängige PartyQueue-Neuimplementierung ist ein separates Zukunftsprojekt.
